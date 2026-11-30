@@ -24,8 +24,7 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Preparar Android SDK
-        uses: android-actions/setup-android@v3
+  
 
       - name: Descomprimir proyecto
         run: |
