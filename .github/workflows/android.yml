@@ -27,7 +27,7 @@ jobs:
 
       - name: Descomprimir proyecto nuevo
         run: |
-          unzip -q MetalStudioAI_Proyecto_Completo_Corregido.zip -d proyecto
+          unzip -q MetalStudioAI_Proyecto_Completo_Corregido_v2.zip -d proyecto
 
       - name: Compilar APK
         run: |
