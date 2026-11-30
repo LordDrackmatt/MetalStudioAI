@@ -30,12 +30,23 @@ jobs:
         run: |
           unzip MetalStudioAI_Android_MVP.zip -d proyecto
 
-      - name: Compilar APK
+
+      - name: Localizar proyecto Android
         run: |
-          gradle -p proyecto assembleDebug
+          PROJECT_DIR=$(find proyecto -type f \( -name settings.gradle -o -name settings.gradle.kts \) -printf '%h\n' | head -n 1)
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "No se encuentra settings.gradle"
+            find proyecto -maxdepth 4 -type f
+            exit 1
+          fi
+          echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
+
+      - name: Compilar APK
+        run: gradle -p "$PROJECT_DIR" assembleDebug
 
       - name: Guardar APK
         uses: actions/upload-artifact@v4
         with:
           name: MetalStudioAI-APK
-          path: proyecto/app/build/outputs/apk/debug/*.apk
+          path: proyecto/**/app/build/outputs/apk/debug/*.apk
+
