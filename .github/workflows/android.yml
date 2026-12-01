@@ -23,11 +23,12 @@ jobs:
           java-version: '17'
 
       - name: Preparar Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
 
       - name: Instalar Android SDK 37
         run: |
-          yes | sdkmanager --licenses
           sdkmanager --install "platforms;android-37"
 
       - name: Preparar Gradle
@@ -58,7 +59,6 @@ jobs:
 
           sed -i 's/compileSdk = 35/compileSdk = 37/g' "$PROJECT_DIR/app/build.gradle.kts"
 
-          echo "Versiones adaptadas."
           echo "=== CONFIGURACIÓN PRINCIPAL ==="
           cat "$PROJECT_DIR/build.gradle.kts"
           echo "=== CONFIGURACIÓN DE APP ==="
