@@ -4,7 +4,9 @@ name: Compilar MetalStudio Score
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches:
+      - main
+      - master
 
 jobs:
   build:
@@ -20,6 +22,14 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Preparar Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Instalar Android SDK 37
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager --install "platforms;android-37"
+
       - name: Preparar Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -28,35 +38,31 @@ jobs:
       - name: Descomprimir MetalStudio Score
         run: |
           unzip -q MetalStudioScore_Android_Source_0.14.0.zip -d proyecto
+
           PROJECT_DIR="$(dirname "$(find proyecto -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)")"
+
           if [ -z "$PROJECT_DIR" ] || [ "$PROJECT_DIR" = "." ]; then
-            echo "No se ha encontrado settings.gradle dentro del ZIP."
+            echo "ERROR: No se ha encontrado el proyecto Android."
             find proyecto -maxdepth 4 -type f | head -100
             exit 1
           fi
+
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Proyecto encontrado en: $PROJECT_DIR"
-          
+
       - name: Adaptar proyecto a Android 9
         run: |
-          sed -i 's/version "8.9.1"/version "9.1.1"/' "$PROJECT_DIR/build.gradle.kts"
-          sed -i '/id("org.jetbrains.kotlin.android")/d' "$PROJECT_DIR/build.gradle.kts"
-          sed -i '/id("org.jetbrains.kotlin.android")/d' "$PROJECT_DIR/app/build.gradle.kts"
-          sed -i 's/compileSdk = 35/compileSdk = 37/' "$PROJECT_DIR/app/build.gradle.kts"
+          find "$PROJECT_DIR" -type f \( -name "*.gradle" -o -name "*.gradle.kts" -o -name "libs.versions.toml" \) -exec sed -i 's/8\.9\.1/9.1.1/g' {} +
 
-                - name: Instalar Android SDK 37
-        run: yes | sdkmanager "platforms;android-37"
-          
-      - name: Diagnosticar versiones del proyecto
-        run: |
-          echo "=== BUILD PRINCIPAL ==="
+          find "$PROJECT_DIR" -type f \( -name "*.gradle" -o -name "*.gradle.kts" \) -exec sed -i '/org\.jetbrains\.kotlin\.android/d' {} +
+
+          sed -i 's/compileSdk = 35/compileSdk = 37/g' "$PROJECT_DIR/app/build.gradle.kts"
+
+          echo "Versiones adaptadas."
+          echo "=== CONFIGURACIÓN PRINCIPAL ==="
           cat "$PROJECT_DIR/build.gradle.kts"
-          echo "=== BUILD DE APP ==="
+          echo "=== CONFIGURACIÓN DE APP ==="
           cat "$PROJECT_DIR/app/build.gradle.kts"
-          echo "=== VERSIONES GRADLE ==="
-          if [ -f "$PROJECT_DIR/gradle/libs.versions.toml" ]; then
-            cat "$PROJECT_DIR/gradle/libs.versions.toml"
-          fi
 
       - name: Compilar APK
         run: |
