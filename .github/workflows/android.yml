@@ -51,6 +51,16 @@ jobs:
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Proyecto encontrado: $PROJECT_DIR"
 
+      - name: Alinear version de Kotlin
+        run: |
+          set -e
+          find "$PROJECT_DIR" -type f \( -name "*.gradle" -o -name "*.gradle.kts" -o -name "*.toml" \) -print0 |
+            xargs -0 sed -i 's/2\.2\.0/2.4.0/g'
+
+          echo "Versiones Kotlin encontradas:"
+          grep -Rn "2.4.0" "$PROJECT_DIR" \
+            --include="*.gradle" --include="*.gradle.kts" --include="*.toml" || true
+
       - name: Configurar Android
         run: |
           set -e
@@ -82,7 +92,7 @@ jobs:
           p.write_text(s)
           PY
 
-          echo "Configuración aplicada:"
+          echo "Configuracion aplicada:"
           grep -RnE 'com\.android\.application|compileSdk|kotlin-android' "$PROJECT_DIR" \
             --include="*.gradle" --include="*.gradle.kts" --include="*.toml" || true
 
