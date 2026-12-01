@@ -56,14 +56,18 @@ jobs:
 
       
       
+      
       - name: Adaptar proyecto a Android 9
         run: |
-          find "$PROJECT_DIR" -type f \( -name "*.gradle" -o -name "*.gradle.kts" -o -name "*.toml" -o -name "gradle.properties" \) -exec sed -i 's/8\.9\.1/9.1.1/g; s/2\.2\.0/2.4.21/g' {} +
+          find "$PROJECT_DIR" -type f \( -name "*.gradle" -o -name "*.gradle.kts" -o -name "*.toml" \) -exec sed -i '/org\.jetbrains\.kotlin\.android/d; /kotlin-android/d' {} +
 
           sed -i 's/compileSdk = 35/compileSdk = 37/g' "$PROJECT_DIR/app/build.gradle.kts"
 
-          echo "=== VERSIONES CONFIGURADAS ==="
-          grep -RnE '2\.4\.21|9\.1\.1|compileSdk' "$PROJECT_DIR" --include="*.gradle" --include="*.gradle.kts" --include="*.toml" || true
+          echo "=== COMPROBACIÓN DE PLUGINS KOTLIN ==="
+          grep -RnE 'org\.jetbrains\.kotlin\.android|kotlin-android' "$PROJECT_DIR" --include="*.gradle" --include="*.gradle.kts" --include="*.toml" || true
+
+          echo "=== CONFIGURACIÓN DE APP ==="
+          cat "$PROJECT_DIR/app/build.gradle.kts"
 
       - name: Compilar APK
         run: |
