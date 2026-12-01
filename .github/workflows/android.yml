@@ -112,6 +112,23 @@ jobs:
           p.write_text(s)
           PY
 
+          
+      - name: Diagnosticar configuracion Kotlin
+        run: |
+          echo "=== DECLARACIONES KOTLIN ==="
+          grep -RnEi 'kotlin|org.jetbrains|pluginManagement|plugins' "$PROJECT_DIR" \
+            --include="*.gradle" \
+            --include="*.gradle.kts" \
+            --include="*.toml" \
+            --include="gradle.properties" || true
+
+          echo "=== BUILD GRADLE PRINCIPAL ==="
+          cat "$PROJECT_DIR/build.gradle.kts" 2>/dev/null || true
+
+          echo "=== BUILD GRADLE APP ==="
+          cat "$PROJECT_DIR/app/build.gradle.kts"
+
+
       - name: Compilar APK
         run: |
           gradle -p "$PROJECT_DIR" assembleDebug --no-daemon
