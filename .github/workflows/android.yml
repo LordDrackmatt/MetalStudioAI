@@ -1,3 +1,4 @@
+
 name: Compilar MetalStudio Score
 
 on:
@@ -51,26 +52,46 @@ jobs:
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Proyecto encontrado: $PROJECT_DIR"
 
-      - name: Alinear version de Kotlin
+      - name: Corregir version de Kotlin
         run: |
           set -e
-          find "$PROJECT_DIR" -type f \( -name "*.gradle" -o -name "*.gradle.kts" -o -name "*.toml" \) -print0 |
-            xargs -0 sed -i 's/2\.2\.0/2.4.0/g'
 
-          echo "Versiones Kotlin encontradas:"
-          grep -Rn "2.4.0" "$PROJECT_DIR" \
-            --include="*.gradle" --include="*.gradle.kts" --include="*.toml" || true
+          find "$PROJECT_DIR" -type f \( \
+            -name "*.gradle" -o \
+            -name "*.gradle.kts" -o \
+            -name "*.toml" -o \
+            -name "gradle.properties" \
+          \) -print0 |
+          xargs -0 -r sed -i -E 's/2\.2\.[0-9]+/2.4.0/g'
+
+          echo "Versiones Kotlin configuradas:"
+          grep -RnE '2\.2\.|2\.4\.' "$PROJECT_DIR" \
+            --include="*.gradle" \
+            --include="*.gradle.kts" \
+            --include="*.toml" \
+            --include="gradle.properties" || true
+
+      - name: Corregir atributos de interfaz
+        run: |
+          find "$PROJECT_DIR" -type f -name "*.xml" -print0 |
+            xargs -0 -r sed -i 's/android:hintTextColor/android:textColorHint/g'
+
+          echo "Comprobando atributos incorrectos:"
+          if grep -Rn "android:hintTextColor" "$PROJECT_DIR" --include="*.xml"; then
+            echo "ERROR: Quedan atributos incorrectos."
+            exit 1
+          fi
 
       - name: Configurar Android
         run: |
           set -e
 
-          find "$PROJECT_DIR" -type f \( -name "*.gradle" -o -name "*.gradle.kts" -o -name "*.toml" \) -print0 |
-            xargs -0 sed -i \
-              -e 's/8\.9\.1/9.1.0/g' \
-              -e '/org\.jetbrains\.kotlin\.android/d' \
-              -e '/kotlin-android/d' \
-              -e '/alias(libs\.plugins\.kotlin\.android)/d'
+          find "$PROJECT_DIR" -type f \( \
+            -name "*.gradle" -o \
+            -name "*.gradle.kts" -o \
+            -name "*.toml" \
+          \) -print0 |
+          xargs -0 -r sed -i 's/8\.9\.1/9.1.0/g'
 
           python3 - "$PROJECT_DIR/app/build.gradle.kts" <<'PY'
           import pathlib, re, sys
@@ -91,10 +112,6 @@ jobs:
 
           p.write_text(s)
           PY
-
-          echo "Configuracion aplicada:"
-          grep -RnE 'com\.android\.application|compileSdk|kotlin-android' "$PROJECT_DIR" \
-            --include="*.gradle" --include="*.gradle.kts" --include="*.toml" || true
 
       - name: Compilar APK
         run: |
