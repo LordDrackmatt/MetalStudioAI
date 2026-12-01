@@ -1,3 +1,4 @@
+
 name: Compilar MetalStudio Score
 
 on:
@@ -26,47 +27,63 @@ jobs:
         with:
           packages: platform-tools
 
-      
-      - name: Instalar Android SDK 37
+      - name: Instalar Android SDK 37.0
         run: |
-          sdkmanager --install "platforms;android-37.0"
-          if [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
-            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
-          fi
+          yes | sdkmanager --licenses
+          sdkmanager --install "platforms;android-37.0" "build-tools;37.0.0"
+          test -f "$ANDROID_HOME/platforms/android-37.0/android.jar"
 
       - name: Preparar Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '9.3.1'
+          gradle-version: '9.8.2'
 
       - name: Descomprimir MetalStudio Score
         run: |
           unzip -q MetalStudioScore_Android_Source_0.14.0.zip -d proyecto
 
-          PROJECT_DIR="$(dirname "$(find proyecto -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)")"
-
-          if [ -z "$PROJECT_DIR" ] || [ "$PROJECT_DIR" = "." ]; then
-            echo "ERROR: No se ha encontrado el proyecto Android."
-            find proyecto -maxdepth 4 -type f | head -100
+          SETTINGS_FILE="$(find proyecto -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)"
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "ERROR: No se ha encontrado settings.gradle(.kts)."
+            find proyecto -maxdepth 5 -type f | head -100
             exit 1
           fi
 
+          PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Proyecto encontrado en: $PROJECT_DIR"
 
-      
-      
-      
-      - name: Adaptar proyecto a Android 9
+      - name: Adaptar proyecto a Android API 37
         run: |
-          find "$PROJECT_DIR" -type f \( -name "*.gradle" -o -name "*.gradle.kts" -o -name "*.toml" \) -exec sed -i '/org\.jetbrains\.kotlin\.android/d; /kotlin-android/d' {} +
+          set -e
 
-          sed -i 's/compileSdk = 35/compileSdk = 37/g' "$PROJECT_DIR/app/build.gradle.kts"
+          find "$PROJECT_DIR" -type f \( -name "*.gradle" -o -name "*.gradle.kts" \) -print0 |
+            xargs -0 sed -i \
+              -e '/org\.jetbrains\.kotlin\.android/d' \
+              -e '/kotlin-android/d' \
+              -e '/alias(libs\.plugins\.kotlin\.android)/d'
 
-          echo "=== COMPROBACIÓN DE PLUGINS KOTLIN ==="
-          grep -RnE 'org\.jetbrains\.kotlin\.android|kotlin-android' "$PROJECT_DIR" --include="*.gradle" --include="*.gradle.kts" --include="*.toml" || true
+          find "$PROJECT_DIR" -type f \( -name "*.gradle" -o -name "*.gradle.kts" -o -name "*.toml" \) -print0 |
+            xargs -0 sed -i 's/8\.9\.1/9.6.0/g'
 
-          echo "=== CONFIGURACIÓN DE APP ==="
+          python3 - "$PROJECT_DIR/app/build.gradle.kts" <<'PY'
+          import pathlib, re, sys
+          p = pathlib.Path(sys.argv[1])
+          s = p.read_text()
+          replacement = """compileSdk {
+                  version = release(37) {
+                      minorApiLevel = 0
+                  }
+              }"""
+          s, n = re.subn(r'compileSdk\s*=\s*\d+', replacement, s, count=1)
+          if n == 0 and 'compileSdk {' not in s:
+              raise SystemExit("ERROR: no se ha localizado compileSdk en app/build.gradle.kts")
+          p.write_text(s)
+          PY
+
+          echo "=== VERSIONES Y CONFIGURACIÓN ==="
+          grep -RnE 'com\.android\.(application|library)|9\.6\.0|compileSdk|org\.jetbrains\.kotlin\.android|kotlin-android' "$PROJECT_DIR" --include="*.gradle" --include="*.gradle.kts" --include="*.toml" || true
+          echo "=== APP BUILD FILE ==="
           cat "$PROJECT_DIR/app/build.gradle.kts"
 
       - name: Compilar APK
