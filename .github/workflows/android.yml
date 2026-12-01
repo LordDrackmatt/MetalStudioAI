@@ -54,9 +54,10 @@ jobs:
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Proyecto encontrado en: $PROJECT_DIR"
 
+      
       - name: Adaptar proyecto a Android 9
         run: |
-          find "$PROJECT_DIR" -type f \( -name "*.gradle" -o -name "*.gradle.kts" -o -name "libs.versions.toml" \) -exec sed -i 's/8\.9\.1/9.1.1/g' {} +
+          find "$PROJECT_DIR" -type f \( -name "*.gradle" -o -name "*.gradle.kts" -o -name "*.toml" \) -exec sed -i 's/8\.9\.1/9.1.1/g; s/2\.2\.0/2.4.21/g' {} +
 
           find "$PROJECT_DIR" -type f \( -name "*.gradle" -o -name "*.gradle.kts" \) -exec sed -i '/org\.jetbrains\.kotlin\.android/d' {} +
 
@@ -66,6 +67,9 @@ jobs:
           cat "$PROJECT_DIR/build.gradle.kts"
           echo "=== CONFIGURACIÓN DE APP ==="
           cat "$PROJECT_DIR/app/build.gradle.kts"
+          echo "=== VERSIONES ==="
+          cat "$PROJECT_DIR/gradle/libs.versions.toml"
+
 
       - name: Compilar APK
         run: |
