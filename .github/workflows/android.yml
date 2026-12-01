@@ -26,9 +26,13 @@ jobs:
         with:
           packages: platform-tools
 
+      
       - name: Instalar Android SDK 37
         run: |
-          sdkmanager --install "platforms;android-37"
+          sdkmanager --install "platforms;android-37.0"
+          if [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          fi
 
       - name: Preparar Gradle
         uses: gradle/actions/setup-gradle@v4
