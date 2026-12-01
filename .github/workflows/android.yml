@@ -37,6 +37,17 @@ jobs:
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Proyecto encontrado en: $PROJECT_DIR"
 
+      - name: Diagnosticar versiones del proyecto
+        run: |
+          echo "=== BUILD PRINCIPAL ==="
+          cat "$PROJECT_DIR/build.gradle.kts"
+          echo "=== BUILD DE APP ==="
+          cat "$PROJECT_DIR/app/build.gradle.kts"
+          echo "=== VERSIONES GRADLE ==="
+          if [ -f "$PROJECT_DIR/gradle/libs.versions.toml" ]; then
+            cat "$PROJECT_DIR/gradle/libs.versions.toml"
+          fi
+
       - name: Compilar APK
         run: |
           gradle -p "$PROJECT_DIR" assembleDebug --no-daemon
