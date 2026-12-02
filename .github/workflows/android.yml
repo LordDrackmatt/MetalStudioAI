@@ -26,11 +26,13 @@ jobs:
           java-version: '17'
 
       - name: Preparar Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: ''
 
-      - name: Instalar Android SDK 37
+      - name: Instalar componentes Android
         run: |
-          yes | sdkmanager --licenses
+          set -e
           sdkmanager \
             "platform-tools" \
             "platforms;android-37" \
@@ -81,21 +83,18 @@ jobs:
 
           root = pathlib.Path(sys.argv[1])
 
-          root_file = root / "build.gradle.kts"
-          app_file = root / "app" / "build.gradle.kts"
+          files = [
+              root / "build.gradle.kts",
+              root / "app" / "build.gradle.kts"
+          ]
 
-          if not root_file.exists():
-              raise SystemExit("No se encuentra build.gradle.kts principal")
+          for path in files:
+              if not path.exists():
+                  raise SystemExit(f"No existe: {path}")
 
-          if not app_file.exists():
-              raise SystemExit("No se encuentra app/build.gradle.kts")
-
-          # AGP 9.1 incorpora Kotlin.
-          # Eliminamos la declaración del plugin externo.
-          for path in (root_file, app_file):
               content = path.read_text()
 
-              content, count = re.subn(
+              content = re.sub(
                   r'(?m)^[ \t]*id\(["\']org\.jetbrains\.kotlin\.android["\']\]'
                   r'(?:[ \t]+version[ \t]+["\'][^"\']+["\'])?'
                   r'(?:[ \t]+apply[ \t]+false)?[ \t]*\n',
@@ -103,8 +102,8 @@ jobs:
                   content
               )
 
-              content, count2 = re.subn(
-                  r'(?m)^[ \t]*kotlin\(["\']android["\']\)'
+              content = re.sub(
+                  r'(?m)^[ \t]*kotlin\(["\']android["\']\]'
                   r'(?:[ \t]+version[ \t]+["\'][^"\']+["\'])?'
                   r'[ \t]*\n',
                   '',
@@ -112,16 +111,10 @@ jobs:
               )
 
               path.write_text(content)
-              print(f"Revisado: {path}")
+              print(f"Corregido: {path}")
 
-          print("Conflicto de plugin Kotlin corregido.")
+          print("Conflicto Kotlin revisado.")
           PY
-
-          echo "=== PLUGINS PRINCIPALES ==="
-          cat "$PROJECT_DIR/build.gradle.kts"
-
-          echo "=== PLUGINS APP ==="
-          sed -n '1,25p' "$PROJECT_DIR/app/build.gradle.kts"
 
       - name: Corregir atributos XML
         shell: bash
@@ -168,27 +161,28 @@ jobs:
               raise SystemExit("No se ha podido configurar compileSdk")
 
           path.write_text(content)
-          print("Android SDK configurado.")
+          print("SDK configurado.")
           PY
 
       - name: Comprobar configuración
         shell: bash
         run: |
-          echo "=== CONFIGURACIÓN DEL PROYECTO ==="
+          set -e
+
+          echo "=== BUILD PRINCIPAL ==="
           cat "$PROJECT_DIR/build.gradle.kts"
 
-          echo "=== CONFIGURACIÓN DE LA APP ==="
+          echo "=== BUILD APP ==="
           cat "$PROJECT_DIR/app/build.gradle.kts"
 
-          echo "=== BUSCAR PLUGIN KOTLIN EXTERNO ==="
           if grep -Rn "org.jetbrains.kotlin.android" \
             "$PROJECT_DIR" --include="*.gradle" \
             --include="*.gradle.kts"; then
-            echo "ERROR: Todavía aparece el plugin externo."
+            echo "ERROR: Sigue apareciendo el plugin Kotlin externo."
             exit 1
-          else
-            echo "Correcto: no aparece el plugin externo."
           fi
+
+          echo "Configuración comprobada."
 
       - name: Compilar APK
         shell: bash
