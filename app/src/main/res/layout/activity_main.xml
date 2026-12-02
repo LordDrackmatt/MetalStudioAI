@@ -1,1 +1,139 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:background="#101216">
 
+    <LinearLayout android:layout_width="match_parent" android:layout_height="58dp"
+        android:gravity="center_vertical" android:paddingHorizontal="14dp" android:background="#191D24">
+        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:text="METALSTUDIO  /  SCORE" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="17sp" />
+        <TextView android:id="@+id/status" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="SIN PARTITURA" android:textColor="#AEB6C2" android:textSize="11sp" />
+    </LinearLayout>
+
+    <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:fillViewport="true" android:scrollbars="none" android:background="#222832">
+        <LinearLayout android:layout_width="wrap_content" android:layout_height="58dp"
+            android:gravity="center_vertical" android:paddingHorizontal="8dp" android:orientation="horizontal">
+            <Button android:id="@+id/newButton" android:layout_width="wrap_content" android:layout_height="46dp" android:text="NUEVA" />
+            <Button android:id="@+id/bandTemplateButton" android:layout_width="wrap_content" android:layout_height="46dp" android:layout_marginStart="5dp" android:text="BANDA 5 PISTAS" />
+            <Button android:id="@+id/openButton" android:layout_width="wrap_content" android:layout_height="46dp" android:layout_marginStart="5dp" android:text="ABRIR" />
+            <Button android:id="@+id/reopenButton" android:layout_width="wrap_content" android:layout_height="46dp" android:layout_marginStart="5dp" android:text="RECIENTE" />
+            <Button android:id="@+id/playButton" android:layout_width="wrap_content" android:layout_height="46dp" android:layout_marginStart="5dp" android:text="▶ / II" />
+            <Button android:id="@+id/stopButton" android:layout_width="wrap_content" android:layout_height="46dp" android:layout_marginStart="5dp" android:text="DETENER" />
+            <Button android:id="@+id/trackButton" android:layout_width="wrap_content" android:layout_height="46dp" android:layout_marginStart="5dp" android:text="VER PISTAS" />
+            <Button android:id="@+id/saveButton" android:layout_width="wrap_content" android:layout_height="46dp" android:layout_marginStart="5dp" android:text="GUARDAR GP" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
+    <TextView android:layout_width="match_parent" android:layout_height="34dp" android:gravity="center_vertical"
+        android:paddingHorizontal="12dp" android:text="GESTIÓN DE PISTAS · SOLO BANDAS CREADAS AQUÍ"
+        android:textColor="#D7DCE5" android:textStyle="bold" android:textSize="11sp" android:background="#191D24" />
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical" android:padding="5dp" android:background="#222832">
+        <EditText android:id="@+id/newTrackNameInput" android:layout_width="0dp" android:layout_height="46dp" android:layout_weight="1"
+            android:hint="Nombre de pista" android:singleLine="true" android:textColor="#FFFFFF"
+            android:hintTextColor="#AEB6C2" android:backgroundTint="#8D9AAF" />
+        <Spinner android:id="@+id/newTrackTypeSpinner" android:layout_width="0dp" android:layout_height="46dp"
+            android:layout_weight="1.2" android:layout_marginStart="5dp" android:backgroundTint="#8D9AAF" />
+        <Button android:id="@+id/addTrackButton" android:layout_width="wrap_content" android:layout_height="44dp"
+            android:layout_marginStart="4dp" android:text="AÑADIR" />
+        <Button android:id="@+id/removeTrackButton" android:layout_width="wrap_content" android:layout_height="44dp"
+            android:layout_marginStart="4dp" android:text="QUITAR ÚLTIMA" />
+    </LinearLayout>
+
+    <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:scrollbars="none" android:background="#191D24">
+        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical" android:padding="5dp">
+            <Spinner android:id="@+id/managedTrackSpinner" android:layout_width="150dp" android:layout_height="46dp"
+                android:backgroundTint="#8D9AAF" />
+            <EditText android:id="@+id/managedPatternInput" android:layout_width="320dp" android:layout_height="46dp"
+                android:layout_marginStart="5dp" android:hint="Patrón de esta pista" android:singleLine="true"
+                android:textColor="#FFFFFF" android:hintTextColor="#AEB6C2" android:backgroundTint="#8D9AAF" />
+            <Button android:id="@+id/applyTrackPatternButton" android:layout_width="wrap_content" android:layout_height="44dp"
+                android:layout_marginStart="5dp" android:text="APLICAR PATRÓN" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
+    <TextView android:layout_width="match_parent" android:layout_height="38dp" android:gravity="center_vertical"
+        android:paddingHorizontal="14dp" android:text="EDITOR  ·  PENTAGRAMA + TABLATURA"
+        android:textColor="#E6E9EE" android:textStyle="bold" android:textSize="12sp" android:background="#191D24" />
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical" android:padding="6dp" android:background="#191D24">
+        <EditText android:id="@+id/scoreTitleInput" android:layout_width="0dp" android:layout_height="46dp" android:layout_weight="2"
+            android:hint="Título" android:text="Nueva partitura" android:singleLine="true"
+            android:textColor="#FFFFFF" android:hintTextColor="#AEB6C2" android:backgroundTint="#8D9AAF" />
+        <EditText android:id="@+id/tempoInput" android:layout_width="0dp" android:layout_height="46dp" android:layout_weight="1"
+            android:layout_marginStart="6dp" android:hint="BPM" android:text="120" android:inputType="number" android:maxLength="3"
+            android:textColor="#FFFFFF" android:hintTextColor="#AEB6C2" android:backgroundTint="#8D9AAF" />
+        <Button android:id="@+id/applyScoreSettingsButton" android:layout_width="wrap_content" android:layout_height="44dp"
+            android:text="APLICAR" />
+    </LinearLayout>
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical" android:padding="6dp" android:background="#222832">
+        <EditText android:id="@+id/fretInput" android:layout_width="0dp" android:layout_height="48dp" android:layout_weight="1"
+            android:hint="Traste" android:inputType="number" android:maxLength="2" android:text="0"
+            android:textColor="#FFFFFF" android:hintTextColor="#AEB6C2" android:backgroundTint="#8D9AAF" />
+        <EditText android:id="@+id/stringInput" android:layout_width="0dp" android:layout_height="48dp" android:layout_weight="1"
+            android:hint="Cuerda" android:inputType="number" android:maxLength="1" android:text="1"
+            android:textColor="#FFFFFF" android:hintTextColor="#AEB6C2" android:backgroundTint="#8D9AAF" />
+        <EditText android:id="@+id/durationInput" android:layout_width="0dp" android:layout_height="48dp" android:layout_weight="1"
+            android:hint="Figura" android:inputType="number" android:maxLength="3" android:text="4"
+            android:textColor="#FFFFFF" android:hintTextColor="#AEB6C2" android:backgroundTint="#8D9AAF" />
+        <Button android:id="@+id/addNoteButton" android:layout_width="wrap_content" android:layout_height="46dp"
+            android:text="AÑADIR" />
+    </LinearLayout>
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical" android:padding="6dp" android:background="#222832">
+        <EditText android:id="@+id/chordInput" android:layout_width="0dp" android:layout_height="48dp" android:layout_weight="1"
+            android:hint="Acorde: 3.6 2.5 0.4" android:singleLine="true" android:textColor="#FFFFFF"
+            android:hintTextColor="#AEB6C2" android:backgroundTint="#8D9AAF" />
+        <Button android:id="@+id/addChordButton" android:layout_width="wrap_content" android:layout_height="46dp"
+            android:text="ACORDE" />
+        <Button android:id="@+id/addRestButton" android:layout_width="wrap_content" android:layout_height="46dp"
+            android:layout_marginStart="5dp" android:text="SILENCIO" />
+    </LinearLayout>
+
+    <TextView android:layout_width="match_parent" android:layout_height="34dp" android:gravity="center_vertical"
+        android:paddingHorizontal="12dp" android:text="EDICIÓN DE NOTAS EN ARCHIVOS IMPORTADOS · ÍNDICES DESDE 0"
+        android:textColor="#D7DCE5" android:textStyle="bold" android:textSize="11sp" android:background="#191D24" />
+
+    <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:scrollbars="none" android:background="#222832">
+        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical" android:padding="5dp">
+            <EditText android:id="@+id/editTrackInput" android:layout_width="58dp" android:layout_height="44dp" android:hint="Pista" android:text="0" android:inputType="number" android:textColor="#FFFFFF" android:hintTextColor="#AEB6C2" />
+            <EditText android:id="@+id/editStaffInput" android:layout_width="58dp" android:layout_height="44dp" android:hint="Pent." android:text="0" android:inputType="number" android:textColor="#FFFFFF" android:hintTextColor="#AEB6C2" />
+            <EditText android:id="@+id/editBarInput" android:layout_width="58dp" android:layout_height="44dp" android:hint="Compás" android:text="0" android:inputType="number" android:textColor="#FFFFFF" android:hintTextColor="#AEB6C2" />
+            <EditText android:id="@+id/editVoiceInput" android:layout_width="58dp" android:layout_height="44dp" android:hint="Voz" android:text="0" android:inputType="number" android:textColor="#FFFFFF" android:hintTextColor="#AEB6C2" />
+            <EditText android:id="@+id/editBeatInput" android:layout_width="58dp" android:layout_height="44dp" android:hint="Pulso" android:text="0" android:inputType="number" android:textColor="#FFFFFF" android:hintTextColor="#AEB6C2" />
+            <EditText android:id="@+id/editNoteInput" android:layout_width="58dp" android:layout_height="44dp" android:hint="Nota" android:text="0" android:inputType="number" android:textColor="#FFFFFF" android:hintTextColor="#AEB6C2" />
+            <EditText android:id="@+id/editDotsInput" android:layout_width="58dp" android:layout_height="44dp" android:hint="Puntillos" android:text="0" android:inputType="number" android:maxLength="1" android:textColor="#FFFFFF" android:hintTextColor="#AEB6C2" />
+            <Button android:id="@+id/editImportedNoteButton" android:layout_width="wrap_content" android:layout_height="44dp" android:text="APLICAR CAMBIOS" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
+    <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:scrollbars="none" android:background="#222832">
+        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical" android:paddingHorizontal="6dp">
+            <Button android:id="@+id/undoNoteButton" android:layout_width="wrap_content" android:layout_height="44dp"
+                android:text="DESHACER ÚLTIMA" />
+            <Button android:id="@+id/clearNotesButton" android:layout_width="wrap_content" android:layout_height="44dp"
+                android:layout_marginStart="6dp" android:text="BORRAR NOTAS NUEVAS" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
+    <alphaTab.AlphaTabView android:id="@+id/alphatab_view"
+        android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+
+    <TextView android:id="@+id/helpText" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:minHeight="48dp" android:gravity="center_vertical" android:paddingHorizontal="12dp" android:paddingVertical="10dp"
+        android:text="Crea una partitura o abre un archivo Guitar Pro, MusicXML o MIDI."
+        android:textColor="#AEB6C2" android:textSize="12sp" android:background="#191D24" />
+</LinearLayout>
