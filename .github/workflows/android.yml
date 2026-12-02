@@ -1,14 +1,18 @@
-name: Compilar MetalStudio Score
+
+name: MetalStudio Score Android Build
 
 on:
-  workflow_dispatch:
   push:
     branches:
       - main
-      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
+    name: Build MetalStudio Score
     runs-on: ubuntu-latest
 
     steps:
@@ -22,14 +26,15 @@ jobs:
           java-version: '17'
 
       - name: Preparar Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: platform-tools
+        uses: android-actions/setup-android@v3
 
       - name: Instalar Android SDK 37
         run: |
           yes | sdkmanager --licenses
-          sdkmanager --install "platforms;android-37.0" "build-tools;37.0.0"
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-37" \
+            "build-tools;37.0.0"
 
       - name: Preparar Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -37,66 +42,114 @@ jobs:
           gradle-version: '9.3.1'
 
       - name: Descomprimir proyecto
+        shell: bash
         run: |
-          unzip -q MetalStudioScore_Android_Source_0.14.0.zip -d proyecto
+          set -e
 
-          SETTINGS_FILE="$(find proyecto -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)"
+          ZIP_FILE="MetalStudioScore_Android_Source_0.14.0.zip"
+
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "ERROR: No se encuentra $ZIP_FILE"
+            exit 1
+          fi
+
+          unzip -q "$ZIP_FILE" -d proyecto
+
+          SETTINGS_FILE="$(find proyecto -type f \
+            \( -name settings.gradle -o -name settings.gradle.kts \) \
+            -print -quit)"
 
           if [ -z "$SETTINGS_FILE" ]; then
-            echo "ERROR: No se ha encontrado settings.gradle."
+            echo "ERROR: No se encuentra settings.gradle"
             exit 1
           fi
 
           PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
           echo "Proyecto encontrado: $PROJECT_DIR"
 
-      - name: Corregir version de Kotlin
+      - name: Corregir conflicto de Kotlin
+        shell: bash
         run: |
           set -e
 
-          find "$PROJECT_DIR" -type f \( \
-            -name "*.gradle" -o \
-            -name "*.gradle.kts" -o \
-            -name "*.toml" -o \
-            -name "gradle.properties" \
-          \) -print0 |
-          xargs -0 -r sed -i -E 's/2\.2\.[0-9]+/2.4.0/g'
+          python3 - "$PROJECT_DIR" <<'PY'
+          import pathlib
+          import re
+          import sys
 
-          echo "Versiones Kotlin configuradas:"
-          grep -RnE '2\.2\.|2\.4\.' "$PROJECT_DIR" \
-            --include="*.gradle" \
-            --include="*.gradle.kts" \
-            --include="*.toml" \
-            --include="gradle.properties" || true
+          root = pathlib.Path(sys.argv[1])
 
-      - name: Corregir atributos de interfaz
+          root_file = root / "build.gradle.kts"
+          app_file = root / "app" / "build.gradle.kts"
+
+          if not root_file.exists():
+              raise SystemExit("No se encuentra build.gradle.kts principal")
+
+          if not app_file.exists():
+              raise SystemExit("No se encuentra app/build.gradle.kts")
+
+          # AGP 9.1 incorpora Kotlin.
+          # Eliminamos la declaración del plugin externo.
+          for path in (root_file, app_file):
+              content = path.read_text()
+
+              content, count = re.subn(
+                  r'(?m)^[ \t]*id\(["\']org\.jetbrains\.kotlin\.android["\']\]'
+                  r'(?:[ \t]+version[ \t]+["\'][^"\']+["\'])?'
+                  r'(?:[ \t]+apply[ \t]+false)?[ \t]*\n',
+                  '',
+                  content
+              )
+
+              content, count2 = re.subn(
+                  r'(?m)^[ \t]*kotlin\(["\']android["\']\)'
+                  r'(?:[ \t]+version[ \t]+["\'][^"\']+["\'])?'
+                  r'[ \t]*\n',
+                  '',
+                  content
+              )
+
+              path.write_text(content)
+              print(f"Revisado: {path}")
+
+          print("Conflicto de plugin Kotlin corregido.")
+          PY
+
+          echo "=== PLUGINS PRINCIPALES ==="
+          cat "$PROJECT_DIR/build.gradle.kts"
+
+          echo "=== PLUGINS APP ==="
+          sed -n '1,25p' "$PROJECT_DIR/app/build.gradle.kts"
+
+      - name: Corregir atributos XML
+        shell: bash
         run: |
-          find "$PROJECT_DIR" -type f -name "*.xml" -print0 |
-            xargs -0 -r sed -i 's/android:hintTextColor/android:textColorHint/g'
+          set -e
 
-          echo "Comprobando atributos incorrectos:"
-          if grep -Rn "android:hintTextColor" "$PROJECT_DIR" --include="*.xml"; then
-            echo "ERROR: Quedan atributos incorrectos."
+          find "$PROJECT_DIR" -type f -name "*.xml" -print0 |
+            xargs -0 -r sed -i \
+            's/android:hintTextColor/android:textColorHint/g'
+
+          if grep -Rn "android:hintTextColor" \
+            "$PROJECT_DIR" --include="*.xml"; then
+            echo "ERROR: Quedan atributos XML incorrectos."
             exit 1
           fi
 
-      - name: Configurar Android
+      - name: Configurar Android SDK
+        shell: bash
         run: |
           set -e
 
-          find "$PROJECT_DIR" -type f \( \
-            -name "*.gradle" -o \
-            -name "*.gradle.kts" -o \
-            -name "*.toml" \
-          \) -print0 |
-          xargs -0 -r sed -i 's/8\.9\.1/9.1.0/g'
-
           python3 - "$PROJECT_DIR/app/build.gradle.kts" <<'PY'
-          import pathlib, re, sys
+          import pathlib
+          import re
+          import sys
 
-          p = pathlib.Path(sys.argv[1])
-          s = p.read_text()
+          path = pathlib.Path(sys.argv[1])
+          content = path.read_text()
 
           replacement = """compileSdk {
                   version = release(37) {
@@ -104,38 +157,50 @@ jobs:
                   }
               }"""
 
-          s, n = re.subn(r'compileSdk\s*=\s*\d+', replacement, s, count=1)
+          content, count = re.subn(
+              r'compileSdk\s*=\s*\d+',
+              replacement,
+              content,
+              count=1
+          )
 
-          if n == 0 and 'compileSdk {' not in s:
-              raise SystemExit("No se ha encontrado compileSdk en app/build.gradle.kts")
+          if count == 0 and "compileSdk {" not in content:
+              raise SystemExit("No se ha podido configurar compileSdk")
 
-          p.write_text(s)
+          path.write_text(content)
+          print("Android SDK configurado.")
           PY
 
-          
-      - name: Diagnosticar configuracion Kotlin
+      - name: Comprobar configuración
+        shell: bash
         run: |
-          echo "=== DECLARACIONES KOTLIN ==="
-          grep -RnEi 'kotlin|org.jetbrains|pluginManagement|plugins' "$PROJECT_DIR" \
-            --include="*.gradle" \
-            --include="*.gradle.kts" \
-            --include="*.toml" \
-            --include="gradle.properties" || true
+          echo "=== CONFIGURACIÓN DEL PROYECTO ==="
+          cat "$PROJECT_DIR/build.gradle.kts"
 
-          echo "=== BUILD GRADLE PRINCIPAL ==="
-          cat "$PROJECT_DIR/build.gradle.kts" 2>/dev/null || true
-
-          echo "=== BUILD GRADLE APP ==="
+          echo "=== CONFIGURACIÓN DE LA APP ==="
           cat "$PROJECT_DIR/app/build.gradle.kts"
 
+          echo "=== BUSCAR PLUGIN KOTLIN EXTERNO ==="
+          if grep -Rn "org.jetbrains.kotlin.android" \
+            "$PROJECT_DIR" --include="*.gradle" \
+            --include="*.gradle.kts"; then
+            echo "ERROR: Todavía aparece el plugin externo."
+            exit 1
+          else
+            echo "Correcto: no aparece el plugin externo."
+          fi
 
       - name: Compilar APK
+        shell: bash
         run: |
-          gradle -p "$PROJECT_DIR" assembleDebug --no-daemon
+          set -e
+          gradle -p "$PROJECT_DIR" assembleDebug \
+            --no-daemon --stacktrace
 
       - name: Guardar APK
         uses: actions/upload-artifact@v4
         with:
-          name: MetalStudioScore-APK
-          path: proyecto/**/app/build/outputs/apk/debug/*.apk
+          name: MetalStudio-Score-APK
+          path: '**/build/outputs/apk/debug/*.apk'
           if-no-files-found: error
+          retention-days: 14
