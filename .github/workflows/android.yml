@@ -25,7 +25,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '9.3.1'
+          gradle-version: '9.8.2'
 
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
@@ -36,4 +36,3 @@ jobs:
           name: MetalStudioScore-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-
