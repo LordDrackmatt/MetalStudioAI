@@ -56,7 +56,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          ZIP_FILE="MetalStudioScore_Android_Source_0.14.0.zip"
+          ZIP_FILE="MetalStudioScore_Android_Source_0.14.1_CORREGIDO.zip"
 
           if [ ! -f "$ZIP_FILE" ]; then
             echo "::error::No se encuentra el archivo $ZIP_FILE"
