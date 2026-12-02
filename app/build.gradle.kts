@@ -5,14 +5,14 @@ plugins {
 
 android {
     namespace = "com.metalstudio.score"
-    compileSdk = 35
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.metalstudio.score"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "0.14.1"
+        versionCode = 16
+        versionName = "0.14.2"
     }
 }
 
