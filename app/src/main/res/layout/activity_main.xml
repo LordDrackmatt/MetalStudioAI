@@ -9,118 +9,380 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="18dp">
+        android:padding="14dp">
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="METALSTUDIO SCORE"
             android:textColor="#FFFFFF"
-            android:textSize="26sp"
+            android:textSize="25sp"
             android:textStyle="bold"
             android:gravity="center"
             android:padding="16dp" />
 
         <TextView
+            android:id="@+id/status"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="EDITOR MUSICAL"
-            android:textColor="#AEB6C2"
-            android:textSize="13sp"
+            android:text="LISTO PARA TRABAJAR"
+            android:textColor="#E66A4D"
+            android:textStyle="bold"
             android:gravity="center"
-            android:paddingBottom="20dp" />
+            android:padding="8dp" />
+
+        <TextView
+            android:id="@+id/helpText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Abre una partitura Guitar Pro o crea una nueva."
+            android:textColor="#AEB6C2"
+            android:padding="8dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="ARCHIVOS Y PROYECTOS"
+            android:textColor="#FFFFFF"
+            android:textStyle="bold"
+            android:textSize="16sp"
+            android:paddingTop="16dp"
+            android:paddingBottom="8dp" />
 
         <Button
-            android:id="@+id/btnOpen"
+            android:id="@+id/openButton"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="ABRIR ARCHIVO GUITAR PRO" />
 
         <Button
-            android:id="@+id/btnNew"
+            android:id="@+id/reopenButton"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="NUEVO PROYECTO"
-            android:layout_marginTop="10dp" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="INFORMACIÓN DEL PROYECTO"
-            android:textColor="#FFFFFF"
-            android:textStyle="bold"
-            android:textSize="16sp"
-            android:paddingTop="24dp"
-            android:paddingBottom="10dp" />
-
-        <EditText
-            android:id="@+id/editTitle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="Título de la canción"
-            android:textColor="#FFFFFF"
-            android:textColorHint="#AEB6C2"
-            android:backgroundTint="#D64B35"
-            android:padding="12dp" />
-
-        <EditText
-            android:id="@+id/editArtist"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="Artista"
-            android:textColor="#FFFFFF"
-            android:textColorHint="#AEB6C2"
-            android:backgroundTint="#D64B35"
-            android:padding="12dp" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="PISTAS"
-            android:textColor="#FFFFFF"
-            android:textStyle="bold"
-            android:textSize="16sp"
-            android:paddingTop="24dp"
-            android:paddingBottom="10dp" />
+            android:text="REABRIR ÚLTIMO ARCHIVO" />
 
         <Button
-            android:id="@+id/btnAddTrack"
+            android:id="@+id/newButton"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="AÑADIR INSTRUMENTO" />
+            android:text="NUEVA PARTITURA" />
+
+        <Button
+            android:id="@+id/bandTemplateButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="CREAR BANDA DE 5 PISTAS" />
+
+        <EditText
+            android:id="@+id/scoreTitleInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Título de la composición"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#AEB6C2"
+            android:backgroundTint="#D64B35"
+            android:inputType="text"
+            android:padding="10dp" />
+
+        <EditText
+            android:id="@+id/tempoInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Tempo BPM (30-300)"
+            android:text="120"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#AEB6C2"
+            android:backgroundTint="#D64B35"
+            android:inputType="number"
+            android:padding="10dp" />
+
+        <Button
+            android:id="@+id/applyScoreSettingsButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="APLICAR TÍTULO Y TEMPO" />
 
         <TextView
-            android:id="@+id/txtTracks"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Todavía no hay pistas."
-            android:textColor="#AEB6C2"
-            android:padding="12dp" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="EDITOR DE PARTITURA Y TABLATURA"
+            android:text="GESTIÓN DE INSTRUMENTOS"
             android:textColor="#FFFFFF"
             android:textStyle="bold"
             android:textSize="16sp"
+            android:paddingTop="20dp"
+            android:paddingBottom="8dp" />
+
+        <EditText
+            android:id="@+id/newTrackNameInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Nombre de la nueva pista"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#AEB6C2"
+            android:backgroundTint="#D64B35"
+            android:inputType="text"
+            android:padding="10dp" />
+
+        <Spinner
+            android:id="@+id/newTrackTypeSpinner"
+            android:layout_width="match_parent"
+            android:layout_height="48dp" />
+
+        <Button
+            android:id="@+id/addTrackButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="AÑADIR PISTA" />
+
+        <Button
+            android:id="@+id/removeTrackButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="ELIMINAR ÚLTIMA PISTA" />
+
+        <Spinner
+            android:id="@+id/managedTrackSpinner"
+            android:layout_width="match_parent"
+            android:layout_height="48dp" />
+
+        <EditText
+            android:id="@+id/managedPatternInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Patrón musical AlphaTex"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#AEB6C2"
+            android:backgroundTint="#D64B35"
+            android:inputType="textMultiLine"
+            android:minLines="2"
+            android:padding="10dp" />
+
+        <Button
+            android:id="@+id/applyTrackPatternButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="APLICAR PATRÓN A LA PISTA" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="REPRODUCCIÓN Y EXPORTACIÓN"
+            android:textColor="#FFFFFF"
+            android:textStyle="bold"
+            android:textSize="16sp"
+            android:paddingTop="20dp"
+            android:paddingBottom="8dp" />
+
+        <Button
+            android:id="@+id/playButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="REPRODUCIR / PAUSAR" />
+
+        <Button
+            android:id="@+id/stopButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="DETENER" />
+
+        <Button
+            android:id="@+id/saveButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="GUARDAR COMO GUITAR PRO 7" />
+
+        <Button
+            android:id="@+id/trackButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="VER PISTAS" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="EDICIÓN DE NOTAS Y TABLATURA"
+            android:textColor="#FFFFFF"
+            android:textStyle="bold"
+            android:textSize="16sp"
+            android:paddingTop="20dp"
+            android:paddingBottom="8dp" />
+
+        <EditText
+            android:id="@+id/fretInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Traste (0-36)"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#AEB6C2"
+            android:backgroundTint="#D64B35"
+            android:inputType="number"
+            android:padding="10dp" />
+
+        <EditText
+            android:id="@+id/stringInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Cuerda (1-12)"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#AEB6C2"
+            android:backgroundTint="#D64B35"
+            android:inputType="number"
+            android:padding="10dp" />
+
+        <EditText
+            android:id="@+id/durationInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Figura: 1, 2, 4, 8, 16, 32..."
+            android:text="4"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#AEB6C2"
+            android:backgroundTint="#D64B35"
+            android:inputType="number"
+            android:padding="10dp" />
+
+        <Button
+            android:id="@+id/addNoteButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="AÑADIR NOTA" />
+
+        <EditText
+            android:id="@+id/chordInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Acorde: 3.6 2.5 0.4"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#AEB6C2"
+            android:backgroundTint="#D64B35"
+            android:inputType="text"
+            android:padding="10dp" />
+
+        <Button
+            android:id="@+id/addChordButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="AÑADIR ACORDE" />
+
+        <Button
+            android:id="@+id/addRestButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="AÑADIR SILENCIO" />
+
+        <Button
+            android:id="@+id/undoNoteButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="DESHACER ÚLTIMA EDICIÓN" />
+
+        <Button
+            android:id="@+id/clearNotesButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="BORRAR NOTAS DE PARTITURA NUEVA" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="MODIFICAR NOTA DE ARCHIVO IMPORTADO"
+            android:textColor="#FFFFFF"
+            android:textStyle="bold"
+            android:paddingTop="20dp"
+            android:paddingBottom="8dp" />
+
+        <EditText
+            android:id="@+id/editTrackInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Índice de pista (empieza en 0)"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#AEB6C2"
+            android:inputType="number"
+            android:padding="8dp" />
+
+        <EditText
+            android:id="@+id/editStaffInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Índice de pentagrama"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#AEB6C2"
+            android:inputType="number"
+            android:padding="8dp" />
+
+        <EditText
+            android:id="@+id/editBarInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Índice de compás"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#AEB6C2"
+            android:inputType="number"
+            android:padding="8dp" />
+
+        <EditText
+            android:id="@+id/editVoiceInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Índice de voz"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#AEB6C2"
+            android:inputType="number"
+            android:padding="8dp" />
+
+        <EditText
+            android:id="@+id/editBeatInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Índice de pulso"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#AEB6C2"
+            android:inputType="number"
+            android:padding="8dp" />
+
+        <EditText
+            android:id="@+id/editNoteInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Índice de nota"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#AEB6C2"
+            android:inputType="number"
+            android:padding="8dp" />
+
+        <EditText
+            android:id="@+id/editDotsInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Puntillos (0-2)"
+            android:text="0"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#AEB6C2"
+            android:inputType="number"
+            android:padding="8dp" />
+
+        <Button
+            android:id="@+id/editImportedNoteButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="MODIFICAR NOTA SELECCIONADA" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="PARTITURA"
+            android:textColor="#FFFFFF"
+            android:textStyle="bold"
+            android:textSize="18sp"
             android:paddingTop="24dp"
             android:paddingBottom="10dp" />
 
-        <FrameLayout
-            android:id="@+id/editorContainer"
+        <alphaTab.AlphaTabView
+            android:id="@+id/alphatab_view"
             android:layout_width="match_parent"
-            android:layout_height="350dp"
-            android:background="#202734" />
-
-        <TextView
-            android:id="@+id/txtStatus"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Listo para comenzar"
-            android:textColor="#AEB6C2"
-            android:padding="12dp"
-            android:gravity="center" />
+            android:layout_height="600dp"
+            android:background="#FFFFFF" />
 
     </LinearLayout>
 </ScrollView>
