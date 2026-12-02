@@ -1,3 +1,4 @@
+@file:OptIn(kotlin.contracts.ExperimentalContracts::class)
 package com.metalstudio.score
 
 import alphaTab.AlphaTabView
