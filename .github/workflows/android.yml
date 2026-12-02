@@ -54,4 +54,3 @@ jobs:
           name: MetalStudioScore-TuxGuitar-base
           path: tuxguitar-source/android/build-scripts/tuxguitar-android/apk/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-w
