@@ -84,7 +84,38 @@ jobs:
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Proyecto encontrado: $PROJECT_DIR"
+          
+      - name: Corregir opt-in de Kotlin
+        shell: bash
+        run: |
+          set -euo pipefail
 
+          FILE="$PROJECT_DIR/app/src/main/java/com/metalstudio/score/MainActivity.kt"
+
+          if [ ! -f "$FILE" ]; then
+            echo "::error::No se encuentra MainActivity.kt"
+            exit 1
+          fi
+
+          python3 - "$FILE" <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          path = pathlib.Path(sys.argv[1])
+          source = path.read_text(encoding="utf-8")
+          annotation = "@file:OptIn(kotlin.contracts.ExperimentalContracts::class)"
+
+          if annotation not in source:
+              match = re.search(r"(?m)^package\s+", source)
+              if not match:
+                  raise SystemExit("No se encontró package en MainActivity.kt.")
+              source = source[:match.start()] + annotation + "\n\n" + source[match.start():]
+              path.write_text(source, encoding="utf-8")
+
+          print("Corrección aplicada correctamente.")
+          PY
+          
       - name: Configurar AGP y Kotlin
         shell: bash
         run: |
