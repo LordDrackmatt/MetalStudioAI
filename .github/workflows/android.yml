@@ -1,4 +1,3 @@
-
 name: MetalStudio Score Android Build
 
 on:
@@ -10,10 +9,15 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: metalstudio-android-build
+  cancel-in-progress: false
+
 jobs:
   build:
     name: Build MetalStudio Score
     runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     steps:
       - name: Descargar repositorio
@@ -31,127 +35,248 @@ jobs:
           packages: ''
 
       - name: Instalar componentes Android
+        shell: bash
         run: |
-          set -e
-          sdkmanager \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
+          set -euo pipefail
 
-      - name: Preparar Gradle
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-37.0" \
+            "build-tools;36.0.0"
+
+          yes | sdkmanager --licenses >/dev/null || true
+
+      - name: Preparar Gradle 9.6.0
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.11.1'
+          gradle-version: '9.6.0'
 
       - name: Descomprimir proyecto
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
+
           ZIP_FILE="MetalStudioScore_Android_Source_0.14.0.zip"
 
           if [ ! -f "$ZIP_FILE" ]; then
-            echo "ERROR: No se encuentra $ZIP_FILE"
+            echo "::error::No se encuentra el archivo $ZIP_FILE"
             exit 1
           fi
 
+          mkdir -p proyecto
           unzip -q "$ZIP_FILE" -d proyecto
 
           SETTINGS_FILE="$(find proyecto -type f \
-            \( -name settings.gradle -o -name settings.gradle.kts \) \
+            \( -name settings.gradle.kts -o -name settings.gradle \) \
             -print -quit)"
 
           if [ -z "$SETTINGS_FILE" ]; then
-            echo "ERROR: No se encuentra settings.gradle"
+            echo "::error::No se encuentra settings.gradle"
             exit 1
           fi
 
           PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
+
+          if [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
+            echo "::error::No se encuentra app/build.gradle.kts"
+            exit 1
+          fi
+
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Proyecto encontrado: $PROJECT_DIR"
 
-      - name: Ajustar versión de Kotlin
+      - name: Configurar AGP y Kotlin
         shell: bash
         run: |
-          set -e
-          python3 - "$PROJECT_DIR/build.gradle.kts" <<'PY'
+          set -euo pipefail
+
+          python3 - "$PROJECT_DIR" <<'PY'
           import pathlib
           import re
           import sys
 
-          p = pathlib.Path(sys.argv[1])
-          s = p.read_text()
+          project = pathlib.Path(sys.argv[1])
+          root = project / "build.gradle.kts"
+          app = project / "app" / "build.gradle.kts"
 
-          pattern = (
-              r'(id\(["\']org\.jetbrains\.kotlin\.android["\']\)'
-              r'\s+version\s+)["\'][^"\']+["\']'
-          )
+          if not root.exists() or not app.exists():
+              raise SystemExit("Faltan archivos Gradle del proyecto.")
 
-          s, n = re.subn(
-              pattern,
-              r'\g<1>"2.4.0"',
-              s,
+          root_text = root.read_text()
+          app_text = app.read_text()
+
+          # Actualizar Android Gradle Plugin.
+          root_text, count = re.subn(
+              r'(id\(["\']com\.android\.application["\']\)\s+version\s+)["\'][^"\']+["\']',
+              r'\g<1>"9.5.3"',
+              root_text,
               count=1
           )
 
-          if n != 1:
-              raise SystemExit("No se encontró la versión de Kotlin en el build principal.")
+          if count != 1:
+              raise SystemExit(
+                  "No se pudo actualizar la versión de "
+                  "com.android.application en el archivo principal."
+              )
 
-          p.write_text(s)
-          print("Kotlin configurado en 2.4.0")
+          # Eliminar el plugin Kotlin externo del proyecto raíz.
+          root_text = re.sub(
+              r'^[ \t]*id\(["\']org\.jetbrains\.kotlin\.android["\']\)'
+              r'[^\n]*\n?',
+              '',
+              root_text,
+              flags=re.MULTILINE
+          )
+
+          # Eliminar el plugin Kotlin externo del módulo app.
+          app_text = re.sub(
+              r'^[ \t]*id\(["\']org\.jetbrains\.kotlin\.android["\']\)'
+              r'[^\n]*\n?',
+              '',
+              app_text,
+              flags=re.MULTILINE
+          )
+
+          # Seleccionar Kotlin 2.4.0 mediante buildscript.
+          kotlin_buildscript = '''
+          buildscript {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+              dependencies {
+                  classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.0")
+              }
+          }
+
+          '''
+
+          if "org.jetbrains.kotlin:kotlin-gradle-plugin" in root_text:
+              raise SystemExit(
+                  "Ya existe una declaración manual de Kotlin. "
+                  "No se modificará automáticamente."
+              )
+
+          root_text = kotlin_buildscript + root_text
+
+          root.write_text(root_text)
+          app.write_text(app_text)
+
+          # Verificación de plugins.
+          if "org.jetbrains.kotlin.android" in root.read_text():
+              raise SystemExit("Sigue presente el plugin Kotlin externo en raíz.")
+
+          if "org.jetbrains.kotlin.android" in app.read_text():
+              raise SystemExit("Sigue presente el plugin Kotlin externo en app.")
+
+          if 'version "9.5.3"' not in root.read_text():
+              raise SystemExit("No se ha aplicado AGP 9.5.3.")
+
+          print("AGP: 9.5.3")
+          print("Kotlin Gradle Plugin: 2.4.0")
+          print("Plugin Kotlin duplicado: eliminado")
           PY
 
-      - name: Configurar SDK del proyecto
+      - name: Configurar Android API 37
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
+
           python3 - "$PROJECT_DIR/app/build.gradle.kts" <<'PY'
           import pathlib
           import re
           import sys
 
-          p = pathlib.Path(sys.argv[1])
-          s = p.read_text()
+          path = pathlib.Path(sys.argv[1])
+          source = path.read_text()
 
           pattern = r'compileSdk\s*(?:=\s*\d+|\{[\s\S]*?\})'
-          s, n = re.subn(pattern, 'compileSdk = 35', s, count=1)
 
-          if n != 1:
-              raise SystemExit("No se pudo configurar compileSdk.")
+          source, count = re.subn(
+              pattern,
+              'compileSdk = 37',
+              source,
+              count=1
+          )
 
-          p.write_text(s)
-          print("compileSdk configurado en 35")
+          if count != 1:
+              raise SystemExit(
+                  "No se pudo configurar compileSdk. "
+                  "Se necesita revisar el archivo app/build.gradle.kts."
+              )
+
+          path.write_text(source)
+          print("compileSdk = 37")
           PY
 
       - name: Corregir atributos XML
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
+
           find "$PROJECT_DIR" -type f -name "*.xml" -print0 |
             xargs -0 -r sed -i \
             's/android:hintTextColor/android:textColorHint/g'
 
-      - name: Comprobar configuración
+      - name: Verificar configuración final
         shell: bash
         run: |
-          set -e
-          echo "=== BUILD PRINCIPAL ==="
+          set -euo pipefail
+
+          echo "===== GRADLE PRINCIPAL ====="
           cat "$PROJECT_DIR/build.gradle.kts"
 
-          echo "=== BUILD APP ==="
+          echo "===== GRADLE APP ====="
           cat "$PROJECT_DIR/app/build.gradle.kts"
 
-          echo "=== VERSIONES ==="
-          grep -n "org.jetbrains.kotlin.android" \
+          echo "===== VERSIONES ====="
+
+          grep -q 'version "9.5.3"' \
             "$PROJECT_DIR/build.gradle.kts"
 
-          echo "Configuración comprobada."
+          grep -q 'kotlin-gradle-plugin:2.4.0' \
+            "$PROJECT_DIR/build.gradle.kts"
+
+          grep -q 'compileSdk = 37' \
+            "$PROJECT_DIR/app/build.gradle.kts"
+
+          if grep -R -n \
+            'org.jetbrains.kotlin.android' \
+            "$PROJECT_DIR" \
+            --include='*.gradle.kts' \
+            --include='*.gradle'; then
+            echo "::error::Se ha encontrado un plugin Kotlin externo duplicado."
+            exit 1
+          fi
+
+          echo "Configuración verificada correctamente."
 
       - name: Compilar APK
         shell: bash
         run: |
-          set -e
-          gradle -p "$PROJECT_DIR" assembleDebug \
-            --no-daemon --stacktrace
+          set -euo pipefail
+
+          gradle -p "$PROJECT_DIR" \
+            assembleDebug \
+            --no-daemon \
+            --stacktrace
+
+      - name: Comprobar APK generado
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          APK="$(find "$PROJECT_DIR" -type f \
+            -path '*/build/outputs/apk/debug/*.apk' \
+            -print -quit)"
+
+          if [ -z "$APK" ]; then
+            echo "::error::La compilación terminó sin generar ningún APK."
+            exit 1
+          fi
+
+          echo "APK generado: $APK"
+          ls -lh "$APK"
 
       - name: Guardar APK
         uses: actions/upload-artifact@v4
@@ -160,4 +285,3 @@ jobs:
           path: '**/build/outputs/apk/debug/*.apk'
           if-no-files-found: error
           retention-days: 14
-
