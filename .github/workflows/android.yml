@@ -35,19 +35,18 @@ jobs:
           set -e
           sdkmanager \
             "platform-tools" \
-            "platforms;android-37.0" \
-            "build-tools;37.0.0"
+            "platforms;android-35" \
+            "build-tools;35.0.0"
 
       - name: Preparar Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '9.3.1'
+          gradle-version: '8.11.1'
 
       - name: Descomprimir proyecto
         shell: bash
         run: |
           set -e
-
           ZIP_FILE="MetalStudioScore_Android_Source_0.14.0.zip"
 
           if [ ! -f "$ZIP_FILE" ]; then
@@ -68,119 +67,82 @@ jobs:
 
           PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-
           echo "Proyecto encontrado: $PROJECT_DIR"
 
-      - name: Corregir conflicto de Kotlin
+      - name: Ajustar versión de Kotlin
         shell: bash
         run: |
           set -e
-
-          python3 - "$PROJECT_DIR" <<'PY'
+          python3 - "$PROJECT_DIR/build.gradle.kts" <<'PY'
           import pathlib
           import re
           import sys
 
-          root = pathlib.Path(sys.argv[1])
+          p = pathlib.Path(sys.argv[1])
+          s = p.read_text()
 
-          files = [
-              root / "build.gradle.kts",
-              root / "app" / "build.gradle.kts"
-          ]
+          pattern = (
+              r'(id\(["\']org\.jetbrains\.kotlin\.android["\']\)'
+              r'\s+version\s+)["\'][^"\']+["\']'
+          )
 
-          for path in files:
-              if not path.exists():
-                  raise SystemExit(f"No existe: {path}")
+          s, n = re.subn(
+              pattern,
+              r'\g<1>"2.4.0"',
+              s,
+              count=1
+          )
 
-              content = path.read_text()
+          if n != 1:
+              raise SystemExit("No se encontró la versión de Kotlin en el build principal.")
 
-              content = re.sub(
-                  r'(?m)^[ \t]*id\(["\']org\.jetbrains\.kotlin\.android["\']\]'
-                  r'(?:[ \t]+version[ \t]+["\'][^"\']+["\'])?'
-                  r'(?:[ \t]+apply[ \t]+false)?[ \t]*\n',
-                  '',
-                  content
-              )
+          p.write_text(s)
+          print("Kotlin configurado en 2.4.0")
+          PY
 
-              content = re.sub(
-                  r'(?m)^[ \t]*kotlin\(["\']android["\']\]'
-                  r'(?:[ \t]+version[ \t]+["\'][^"\']+["\'])?'
-                  r'[ \t]*\n',
-                  '',
-                  content
-              )
+      - name: Configurar SDK del proyecto
+        shell: bash
+        run: |
+          set -e
+          python3 - "$PROJECT_DIR/app/build.gradle.kts" <<'PY'
+          import pathlib
+          import re
+          import sys
 
-              path.write_text(content)
-              print(f"Corregido: {path}")
+          p = pathlib.Path(sys.argv[1])
+          s = p.read_text()
 
-          print("Conflicto Kotlin revisado.")
+          pattern = r'compileSdk\s*(?:=\s*\d+|\{[\s\S]*?\})'
+          s, n = re.subn(pattern, 'compileSdk = 35', s, count=1)
+
+          if n != 1:
+              raise SystemExit("No se pudo configurar compileSdk.")
+
+          p.write_text(s)
+          print("compileSdk configurado en 35")
           PY
 
       - name: Corregir atributos XML
         shell: bash
         run: |
           set -e
-
           find "$PROJECT_DIR" -type f -name "*.xml" -print0 |
             xargs -0 -r sed -i \
             's/android:hintTextColor/android:textColorHint/g'
-
-          if grep -Rn "android:hintTextColor" \
-            "$PROJECT_DIR" --include="*.xml"; then
-            echo "ERROR: Quedan atributos XML incorrectos."
-            exit 1
-          fi
-
-      - name: Configurar Android SDK
-        shell: bash
-        run: |
-          set -e
-
-          python3 - "$PROJECT_DIR/app/build.gradle.kts" <<'PY'
-          import pathlib
-          import re
-          import sys
-
-          path = pathlib.Path(sys.argv[1])
-          content = path.read_text()
-
-          replacement = """compileSdk {
-                  version = release(37) {
-                      minorApiLevel = 0
-                  }
-              }"""
-
-          content, count = re.subn(
-              r'compileSdk\s*=\s*\d+',
-              replacement,
-              content,
-              count=1
-          )
-
-          if count == 0 and "compileSdk {" not in content:
-              raise SystemExit("No se ha podido configurar compileSdk")
-
-          path.write_text(content)
-          print("SDK configurado.")
-          PY
 
       - name: Comprobar configuración
         shell: bash
         run: |
           set -e
-
           echo "=== BUILD PRINCIPAL ==="
           cat "$PROJECT_DIR/build.gradle.kts"
 
           echo "=== BUILD APP ==="
           cat "$PROJECT_DIR/app/build.gradle.kts"
 
-          if grep -Rn "org.jetbrains.kotlin.android" \
-            "$PROJECT_DIR" --include="*.gradle" \
-            --include="*.gradle.kts"; then
-            echo "ERROR: Sigue apareciendo el plugin Kotlin externo."
-            exit 1
-          fi
+          echo "=== VERSIONES ==="
+          grep -n "org.jetbrains.kotlin.android" \
+            "$PROJECT_DIR/build.gradle.kts"
 
           echo "Configuración comprobada."
 
@@ -198,3 +160,4 @@ jobs:
           path: '**/build/outputs/apk/debug/*.apk'
           if-no-files-found: error
           retention-days: 14
+
