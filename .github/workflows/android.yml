@@ -1,5 +1,5 @@
 
-name: Build TuxGuitar Android (base de MetalStudio Score)
+name: Build MetalStudio Score - TuxGuitar
 
 on:
   push:
@@ -12,6 +12,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout MetalStudioAI
         uses: actions/checkout@v4
@@ -28,7 +29,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-         
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
@@ -42,15 +43,54 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Fix duration editing - keep next measures fixed
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path(
+              "tuxguitar-source/common/TuxGuitar-lib/src/main/java/app/tuxguitar/song/managers/TGMeasureManager.java"
+          )
+
+          source = p.read_text(encoding="utf-8")
+
+          declaration = "\t\tboolean measureWasValid = isMeasureDurationValid(measure);\n"
+          block = (
+              "\t\t\t// if changing the duration made the measure valid, then possibly the starting point of all\n"
+              "\t\t\t// following measures shall be updated\n"
+              "\t\t\tif (isMeasureDurationValid(measure) && !measureWasValid) {\n"
+              "\t\t\t\tthis.songManager.updatePreciseStart(measure.getTrack().getSong(), measure.getPreciseStart());\n"
+              "\t\t\t}"
+          )
+
+          if declaration not in source:
+              raise SystemExit("ERROR: No se encontró la declaración esperada.")
+
+          if block not in source:
+              raise SystemExit("ERROR: No se encontró el bloque de desplazamiento.")
+
+          source = source.replace(declaration, "", 1)
+
+          replacement = (
+              "\t\t\t// MetalStudio Score: mantener fijas las posiciones de los compases siguientes.\n"
+              "\t\t\t// Solo se recalculan las notas del compas que se esta editando."
+          )
+
+          source = source.replace(block, replacement, 1)
+          p.write_text(source, encoding="utf-8")
+
+          print("OK: los compases siguientes conservaran su posicion.")
+          PY
+
       - name: Generate TuxGuitar plugin sources
         working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
         run: gradle --no-daemon :apk:generateSources
 
-      - name: Build original TuxGuitar Android APK
+      - name: Build TuxGuitar Android APK
         working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
         run: gradle --no-daemon :apk:assembleDebug
 
-      - name: Upload TuxGuitar APK
+      - name: Upload MetalStudio Score APK
         uses: actions/upload-artifact@v4
         with:
           name: MetalStudioScore-TuxGuitar-base
