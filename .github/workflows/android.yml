@@ -1,4 +1,3 @@
-
 name: Build MetalStudio Score - TuxGuitar
 
 on:
@@ -43,86 +42,34 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Keep following measures fixed when editing note duration
+      - name: Keep following measures unchanged after time signature changes
         run: |
           python3 - <<'PY'
           from pathlib import Path
 
-          # 1. Evitar que cambiar una duración reajuste los compases posteriores.
-          manager_path = Path(
-              "tuxguitar-source/common/TuxGuitar-lib/src/main/java/app/tuxguitar/song/managers/TGMeasureManager.java"
-          )
-          manager = manager_path.read_text(encoding="utf-8")
-          start = manager.index("public void changeDuration(")
-          end = manager.index("\n\tpublic void tryChangeSilenceAfter", start)
-          method = manager[start:end]
-
-          declaration = "\t\tboolean measureWasValid = isMeasureDurationValid(measure);\n"
-          if declaration in method:
-              method = method.replace(declaration, "", 1)
-
-          old_reflow = (
-              "\t\t\t// if changing the duration made the measure valid, then possibly the starting point of all\n"
-              "\t\t\t// following measures shall be updated\n"
-              "\t\t\tif (isMeasureDurationValid(measure) && !measureWasValid) {\n"
-              "\t\t\t\tthis.songManager.updatePreciseStart(measure.getTrack().getSong(), measure.getPreciseStart());\n"
-              "\t\t\t}"
+          path = Path(
+              "tuxguitar-source/common/TuxGuitar-lib/src/main/java/app/tuxguitar/song/managers/TGSongManager.java"
           )
 
-          if old_reflow in method:
-              method = method.replace(
-                  old_reflow,
-                  "\t\t\t// MetalStudio Score: never move the following measure headers or their notes.",
-                  1
+          source = path.read_text(encoding="utf-8")
+
+          target = "\t\t\tmoveOutOfBoundsBeatsToNewMeasure(song, header.getStart());"
+
+          if source.count(target) != 1:
+              raise SystemExit(
+                  "ERROR: no se encontró exactamente una llamada esperada. No se ha modificado el archivo."
               )
-          elif "updatePreciseStart(measure.getTrack().getSong(), measure.getPreciseStart())" in method:
-              raise SystemExit("ERROR: se encontró un reajuste distinto; no se modifica a ciegas.")
 
-          manager = manager[:start] + method + manager[end:]
-          manager_path.write_text(manager, encoding="utf-8")
-
-          # 2. Desactivar el modo compacto de Android, que cambia el ancho
-          # de los compases según la duración de sus notas.
-          controller_path = Path(
-              "tuxguitar-source/android/TuxGuitar-android/src/app/tuxguitar/android/view/tablature/TGSongViewController.java"
-          )
-          controller = controller_path.read_text(encoding="utf-8")
-          compact_flag = " | TGLayout.DISPLAY_COMPACT"
-
-          if compact_flag not in controller:
-              raise SystemExit("ERROR: no se encontró el modo compacto de Android.")
-
-          controller = controller.replace(compact_flag, "", 1)
-          controller_path.write_text(controller, encoding="utf-8")
-
-          # 3. Fijar el ancho visual de cada compás según su compás musical,
-          # sin ampliarlo cuando se modifica la duración de una nota.
-          measure_path = Path(
-              "tuxguitar-source/common/TuxGuitar-lib/src/main/java/app/tuxguitar/graphics/control/TGMeasureImpl.java"
-          )
-          measure_source = measure_path.read_text(encoding="utf-8")
-
-          old_width = (
-              "\t\t\t// nb of quarters in measure may vary (e.g. if measure is invalid)\n"
-              "\t\t\tTGBeat lastBeat = getBeats().get(countBeats()-1);\n"
-              "\t\t\tlong lastBeatPreciseEnd = lastBeat.getPreciseStart() + layout.getSongManager().getMeasureManager().getMaximumDuration(lastBeat).getPreciseTime();\n"
-              "\t\t\tlong measurePreciseDuration = lastBeatPreciseEnd - this.getPreciseStart();\n"
-              "\t\t\tint nbQuarters = (int) Math.ceil(((float)measurePreciseDuration) / (float)TGDuration.toPreciseTime(TGDuration.QUARTER_TIME));"
+          replacement = (
+              "\t\t\t// MetalStudio Score: conservar las notas de los compases siguientes.\n"
+              "\t\t\t// No recolocar automáticamente notas al cambiar el indicador de compás."
           )
 
-          if old_width not in measure_source:
-              raise SystemExit("ERROR: no se encontró el cálculo de ancho esperado en TGMeasureImpl.")
+          source = source.replace(target, replacement, 1)
+          path.write_text(source, encoding="utf-8")
 
-          measure_source = measure_source.replace(
-              old_width,
-              "\t\t\t// MetalStudio Score: fixed measure width; note duration edits must not push later measures.\n"
-              "\t\t\tint nbQuarters = (int) Math.ceil(getTimeSignature().getQuartersInSignature());",
-              1
-          )
-
-          measure_path.write_text(measure_source, encoding="utf-8")
-
-          print("OK: posiciones posteriores protegidas y ancho visual de los compases fijado.")
+          print("OK: protegidas las notas de los compases posteriores.")
+          print("OK: no se han modificado anchuras ni opciones visuales.")
           PY
 
       - name: Generate TuxGuitar plugin sources
