@@ -1,4 +1,4 @@
-name: Build MetalStudio Android
+name: Build MetalStudio Score - TuxGuitar
 
 on:
   push:
@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout MetalStudio
+      - name: Checkout MetalStudioAI
         uses: actions/checkout@v4
 
       - name: Checkout TuxGuitar original
@@ -43,7 +43,7 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Fix time signature changes
+      - name: Fix time signature changes without moving later measures
         run: |
           python3 - <<'PY'
           from pathlib import Path
@@ -61,10 +61,19 @@ jobs:
           )
 
           start = source.find(signature)
+
           if start < 0:
-              raise SystemExit("ERROR: changeTimeSignature no encontrado")
+              raise SystemExit(
+                  "ERROR: no se encontró changeTimeSignature()."
+              )
 
           brace_start = source.find("{", start)
+
+          if brace_start < 0:
+              raise SystemExit(
+                  "ERROR: no se encontró el inicio del método."
+              )
+
           depth = 0
           end = -1
 
@@ -78,7 +87,9 @@ jobs:
                       break
 
           if end < 0:
-              raise SystemExit("ERROR: final del método no encontrado")
+              raise SystemExit(
+                  "ERROR: no se pudo localizar el final del método."
+              )
 
           replacement = """public void changeTimeSignature(TGSong song, TGMeasureHeader header,TGTimeSignature timeSignature,boolean toEnd){
                   header.getTimeSignature().copyFrom(timeSignature);
@@ -89,6 +100,7 @@ jobs:
                           getMeasureHeadersBeforeEnd(song, header.getStart() + 1);
 
                       Iterator<TGMeasureHeader> it = measures.iterator();
+
                       while(it.hasNext()){
                           TGMeasureHeader nextHeader = it.next();
                           nextHeader.getTimeSignature().copyFrom(timeSignature);
@@ -99,96 +111,38 @@ jobs:
           source = source[:start] + replacement + source[end:]
           path.write_text(source, encoding="utf-8")
 
-          print("OK: corrección de compás aplicada")
-          PY
-
-      - name: Install image tools
-        run: python3 -m pip install Pillow
-
-      - name: Apply MetalStudio name and icon
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          from PIL import Image
-          import re
-
-          root = Path("tuxguitar-source/android/TuxGuitar-android")
-          icon_source = Path("branding/metalstudio-icon.png")
-
-          if not icon_source.exists():
-              raise SystemExit(
-                  "ERROR: falta branding/metalstudio-icon.png en el repositorio"
-              )
-
-          # Cambiar el nombre en todos los idiomas.
-          string_files = list(root.glob("res/values*/strings.xml"))
-          changed = 0
-
-          for file in string_files:
-              content = file.read_text(encoding="utf-8")
-              updated, count = re.subn(
-                  r'<string name="app_name">.*?</string>',
-                  '<string name="app_name">MetalStudio</string>',
-                  content,
-                  count=1,
-                  flags=re.DOTALL
-              )
-
-              if count:
-                  file.write_text(updated, encoding="utf-8")
-                  changed += 1
-
-          if changed == 0:
-              raise SystemExit("ERROR: no se encontró app_name")
-
-          # Generar iconos para todas las densidades Android.
-          sizes = {
-              "ldpi": 36,
-              "mdpi": 48,
-              "hdpi": 72,
-              "xhdpi": 96,
-              "xxhdpi": 144,
-              "xxxhdpi": 192,
-          }
-
-          with Image.open(icon_source) as original:
-              image = original.convert("RGBA")
-              image = Image.alpha_composite(
-                  Image.new("RGBA", image.size, (0, 0, 0, 255)),
-                  image
-              )
-
-              for density, size in sizes.items():
-                  folder = root / "res" / f"drawable-{density}"
-                  folder.mkdir(parents=True, exist_ok=True)
-
-                  resized = image.resize(
-                      (size, size),
-                      Image.Resampling.LANCZOS
-                  )
-
-                  resized.save(
-                      folder / "ic_launcher.png",
-                      format="PNG",
-                      optimize=True
-                  )
-
-          print("OK: nombre cambiado a MetalStudio")
-          print("OK: iconos Android generados")
-          print("OK: seis densidades preparadas")
+          print("OK: método changeTimeSignature actualizado.")
+          print("OK: no se han modificado las opciones visuales.")
           PY
 
       - name: Generate TuxGuitar plugin sources
         working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
         run: gradle --no-daemon :apk:generateSources
 
-      - name: Build MetalStudio APK
+      - name: Build TuxGuitar Android APK
         working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
         run: gradle --no-daemon :apk:assembleDebug
 
-      - name: Upload MetalStudio APK
+      - name: Rename installer to MetalStudio.apk
+        run: |
+          APK_DIR="tuxguitar-source/android/build-scripts/tuxguitar-android/apk/build/outputs/apk/debug"
+
+          APK=$(find "$APK_DIR" -maxdepth 1 -type f -name "tuxguitar-android-2.1.1-debug.apk" | head -n 1)
+
+          if [ -z "$APK" ]; then
+            echo "ERROR: no se encuentra el instalador original."
+            echo "Archivos APK encontrados:"
+            find "$APK_DIR" -maxdepth 1 -type f -name "*.apk"
+            exit 1
+          fi
+
+          cp "$APK" MetalStudio.apk
+
+          echo "Instalador preparado: MetalStudio.apk"
+
+      - name: Upload MetalStudio installer
         uses: actions/upload-artifact@v4
         with:
-          name: MetalStudio-Android
-          path: tuxguitar-source/android/build-scripts/tuxguitar-android/apk/build/outputs/apk/debug/*.apk
+          name: MetalStudio
+          path: MetalStudio.apk
           if-no-files-found: error
