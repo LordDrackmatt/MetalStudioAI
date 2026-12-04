@@ -135,6 +135,46 @@ jobs:
           print("Nombre e icono actualizados.")
           PY
 
+      # DOS PESTAÑAS INDEPENDIENTES: ARCHIVO Y PISTAS
+      - name: Configure independent Archivo and Pistas tabs
+        run: |
+          set -e
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          path = Path(
+              "tuxguitar-source/android/TuxGuitar-android/res/values/strings.xml"
+          )
+
+          content = path.read_text(encoding="utf-8")
+
+          changes = {
+              "main_drawer_file": "Archivo",
+              "main_drawer_tracks": "Pistas",
+          }
+
+          for name, value in changes.items():
+              pattern = (
+                  r'(<string\s+name="' + name + r'"\s*>).*?(</string>)'
+              )
+
+              content, count = re.subn(
+                  pattern,
+                  lambda m: m.group(1) + value + m.group(2),
+                  content,
+                  count=1
+              )
+
+              if count != 1:
+                  raise SystemExit(
+                      "ERROR: No se encontró el texto " + name
+                  )
+
+          path.write_text(content, encoding="utf-8")
+          print("Pestañas independientes configuradas: Archivo y Pistas.")
+          PY
+
       # BARRA DESLIZABLE CON LOS MENUS ORIGINALES
       - name: Create scrollable command bar
         run: |
