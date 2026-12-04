@@ -60,6 +60,7 @@ jobs:
               source,
               count=1
           )
+
           if count != 1:
               raise SystemExit("ERROR: applicationId original no encontrado.")
 
@@ -73,6 +74,7 @@ jobs:
               'com.metalstudio.android.assets.demo-songs',
               source
           )
+
           if count != 1:
               raise SystemExit("ERROR: autoridad del proveedor no encontrada.")
 
@@ -84,8 +86,8 @@ jobs:
       - name: Apply MetalStudio branding
         run: |
           set -e
+
           ICON="branding/metalstudio-icon.png"
-          RES="tuxguitar-source/android/TuxGuitar-android/res"
 
           if [ ! -f "$ICON" ]; then
             echo "ERROR: No se encuentra $ICON"
@@ -101,6 +103,7 @@ jobs:
 
           icon = Path("branding/metalstudio-icon.png")
           res = Path("tuxguitar-source/android/TuxGuitar-android/res")
+
           image = Image.open(icon).convert("RGBA")
 
           sizes = {
@@ -113,6 +116,7 @@ jobs:
           for folder, size in sizes.items():
               target_dir = res / folder
               target_dir.mkdir(parents=True, exist_ok=True)
+
               image.resize(
                   (size, size),
                   Image.Resampling.LANCZOS
@@ -135,7 +139,7 @@ jobs:
           print("Nombre e icono actualizados.")
           PY
 
-      # NOMBRES DE LAS SECCIONES DEL PANEL
+      # NOMBRES DE LAS SECCIONES
       - name: Rename drawer sections
         run: |
           set -e
@@ -153,12 +157,14 @@ jobs:
 
           for name, value in changes.items():
               pattern = r'(<string\s+name="' + name + r'"\s*>).*?(</string>)'
+
               content, count = re.subn(
                   pattern,
                   lambda m: m.group(1) + value + m.group(2),
                   content,
                   count=1
               )
+
               if count != 1:
                   raise SystemExit("ERROR: No se encontró " + name)
 
@@ -166,103 +172,129 @@ jobs:
           print("Secciones Archivo y Pistas configuradas.")
           PY
 
-      # DOS BOTONES EN LA BARRA SUPERIOR ORIGINAL
-      - name: Add Archivo and Pistas buttons to original top bar
+      # BOTONES ARCHIVO Y PISTAS EN LA BARRA ORIGINAL
+      - name: Add Archivo and Pistas buttons
         run: |
           set -e
+
           python3 - <<'PY'
           from pathlib import Path
+          import re
 
           root = Path("tuxguitar-source/android/TuxGuitar-android")
+
           fragment = root / "src/app/tuxguitar/android/fragment/impl/TGMainFragment.java"
           drawer = root / "src/app/tuxguitar/android/drawer/TGDrawerManager.java"
 
-          # --------------------------------------------------
-          # TGDrawerManager: abrir directamente una sección
-          # --------------------------------------------------
+          def add_imports(source, imports):
+              class_match = re.search(r'\npublic class ', source)
+
+              if not class_match:
+                  raise SystemExit("ERROR: No se encontró la declaración de clase.")
+
+              for imp in imports:
+                  if imp not in source:
+                      source = source[:class_match.start()] + "\n" + imp + source[class_match.start():]
+                      class_match = re.search(r'\npublic class ', source)
+
+              return source
+
+          # ------------------------------------------------
+          # 1. TGDrawerManager
+          # ------------------------------------------------
+
           source = drawer.read_text(encoding="utf-8")
 
-          required_import = "import com.google.android.material.tabs.TabLayout;"
-          if required_import not in source:
-              source = source.replace(
-                  "import androidx.drawerlayout.widget.DrawerLayout;",
-                  "import androidx.drawerlayout.widget.DrawerLayout;\n" + required_import,
-                  1
-              )
+          source = add_imports(source, [
+              "import com.google.android.material.tabs.TabLayout;"
+          ])
 
-          method_marker = "\tpublic void onVisibilityChanged()"
+          # Añadir el método para abrir cada pestaña.
           if "public void openDrawerTab(int tabId)" not in source:
-              if method_marker not in source:
-                  raise SystemExit("ERROR: No se encontró el punto de inserción de TGDrawerManager.")
 
-              method = """
-          public void openDrawerTab(int tabId) {
-              if (this.drawerView == null || this.drawerLayout == null) {
-                  return;
-              }
+              marker = "public void onVisibilityChanged()"
 
-              this.drawerToggle.setDrawerIndicatorEnabled(false);
+              if marker not in source:
+                  raise SystemExit("ERROR: No se encontró onVisibilityChanged en TGDrawerManager.")
 
-              TabLayout tabs = (TabLayout) this.drawerView.findViewById(
-                  R.id.main_drawer_tabHost
-              );
+              methods = """
+              public void openDrawerTab(int tabId) {
+                  if (this.drawerView == null || this.drawerLayout == null) {
+                      return;
+                  }
 
-              if (tabs != null) {
-                  for (int i = 0; i < tabs.getTabCount(); i++) {
-                      TabLayout.Tab tab = tabs.getTabAt(i);
+                  if (this.drawerView.getChildCount() == 0) {
+                      return;
+                  }
 
-                      if (tab != null && tab.getTag() instanceof Integer) {
-                          if (((Integer) tab.getTag()).intValue() == tabId) {
-                              tab.select();
-                              break;
+                  TabLayout tabs = (TabLayout) this.drawerView.findViewById(
+                      R.id.main_drawer_tabHost
+                  );
+
+                  if (tabs != null) {
+                      for (int i = 0; i < tabs.getTabCount(); i++) {
+                          TabLayout.Tab tab = tabs.getTabAt(i);
+
+                          if (tab != null && tab.getTag() instanceof Integer) {
+                              Integer tag = (Integer) tab.getTag();
+
+                              if (tag.intValue() == tabId) {
+                                  tab.select();
+                                  break;
+                              }
                           }
                       }
                   }
+
+                  this.drawerLayout.openDrawer(this.drawerView);
               }
 
-              this.drawerLayout.openDrawer(this.drawerView);
-          }
+              """
 
-          public void hideDrawerIndicator() {
-              if (this.drawerToggle != null) {
-                  this.drawerToggle.setDrawerIndicatorEnabled(false);
-              }
-          }
+              source = source.replace(marker, methods + marker, 1)
 
-          """
-              source = source.replace(method_marker, method + method_marker, 1)
+          # Evitar que el indicador hamburguesa reaparezca
+          # cada vez que se reconstruye el panel lateral.
+          old_indicator = "this.drawerToggle.setDrawerIndicatorEnabled(available);"
+
+          if old_indicator not in source:
+              raise SystemExit("ERROR: No se encontró la configuración original del indicador.")
+
+          source = source.replace(
+              old_indicator,
+              "this.drawerToggle.setDrawerIndicatorEnabled(false);",
+              1
+          )
 
           drawer.write_text(source, encoding="utf-8")
 
-          # --------------------------------------------------
-          # TGMainFragment: crear los dos botones en ActionBar
-          # --------------------------------------------------
+          # ------------------------------------------------
+          # 2. TGMainFragment
+          # ------------------------------------------------
+
           source = fragment.read_text(encoding="utf-8")
 
-          imports = [
+          source = add_imports(source, [
               "import android.view.Gravity;",
               "import android.view.ViewGroup;",
               "import android.widget.Button;",
               "import android.widget.LinearLayout;",
               "import androidx.appcompat.app.ActionBar;",
               "import app.tuxguitar.android.activity.TGActivity;",
-          ]
+          ])
 
-          for imp in imports:
-              if imp not in source:
-                  source = source.replace(
-                      "import android.view.View;",
-                      "import android.view.View;\n" + imp,
-                      1
-                  )
+          # Sustitución flexible del onPostCreate original.
+          pattern = (
+              r'@Override\s+'
+              r'public void onPostCreate\s*\(\s*Bundle savedInstanceState\s*\)\s*'
+              r'\{\s*'
+              r'this\.attachInstance\s*\(\s*\)\s*;\s*'
+              r'this\.createActionBar\s*\(\s*true\s*,\s*false\s*,\s*R\.string\.app_name\s*\)\s*;\s*'
+              r'\}'
+          )
 
-          old_method = """\t@Override
-          public void onPostCreate(Bundle savedInstanceState) {
-              this.attachInstance();
-              this.createActionBar(true, false, R.string.app_name);
-          }"""
-
-          new_method = """\t@Override
+          replacement = """
+          @Override
           public void onPostCreate(Bundle savedInstanceState) {
               this.attachInstance();
               this.createActionBar(true, false, R.string.app_name);
@@ -281,6 +313,7 @@ jobs:
               }
 
               ActionBar actionBar = activity.getSupportActionBar();
+
               if (actionBar == null) {
                   return;
               }
@@ -292,20 +325,20 @@ jobs:
               Button archivo = new Button(activity);
               archivo.setText("ARCHIVO");
               archivo.setAllCaps(false);
-              archivo.setTextSize(14);
+              archivo.setTextSize(13);
               archivo.setMinWidth(0);
               archivo.setMinimumWidth(0);
               archivo.setMinimumHeight(dp(40));
-              archivo.setPadding(dp(10), 0, dp(10), 0);
+              archivo.setPadding(dp(9), 0, dp(9), 0);
 
               Button pistas = new Button(activity);
               pistas.setText("PISTAS");
               pistas.setAllCaps(false);
-              pistas.setTextSize(14);
+              pistas.setTextSize(13);
               pistas.setMinWidth(0);
               pistas.setMinimumWidth(0);
               pistas.setMinimumHeight(dp(40));
-              pistas.setPadding(dp(10), 0, dp(10), 0);
+              pistas.setPadding(dp(9), 0, dp(9), 0);
 
               LinearLayout.LayoutParams buttonParams =
                   new LinearLayout.LayoutParams(
@@ -349,20 +382,49 @@ jobs:
               );
 
               actionBar.setCustomView(buttons, params);
-              activity.getDrawerManager().hideDrawerIndicator();
-          }"""
+          }
+          """
 
-          if "private void configureArchivoPistasBar()" not in source:
-              if old_method not in source:
-                  raise SystemExit("ERROR: No se encontró el onPostCreate original de TGMainFragment.")
-              source = source.replace(old_method, new_method, 1)
+          source, count = re.subn(
+              pattern,
+              lambda match: replacement,
+              source,
+              count=1
+          )
+
+          if count != 1:
+              raise SystemExit(
+                  "ERROR: No se pudo sustituir onPostCreate de TGMainFragment."
+              )
 
           fragment.write_text(source, encoding="utf-8")
 
-          print("Botones ARCHIVO y PISTAS añadidos a la barra superior original.")
+          # Comprobaciones finales de las modificaciones.
+          check_fragment = fragment.read_text(encoding="utf-8")
+          check_drawer = drawer.read_text(encoding="utf-8")
+
+          required_fragment = [
+              "configureArchivoPistasBar()",
+              'archivo.setText("ARCHIVO")',
+              'pistas.setText("PISTAS")',
+              "R.id.main_drawer_file_tab",
+              "R.id.main_drawer_track_tab",
+          ]
+
+          for item in required_fragment:
+              if item not in check_fragment:
+                  raise SystemExit("ERROR: Falta modificación en TGMainFragment: " + item)
+
+          if "public void openDrawerTab(int tabId)" not in check_drawer:
+              raise SystemExit("ERROR: Falta openDrawerTab en TGDrawerManager.")
+
+          if "this.drawerToggle.setDrawerIndicatorEnabled(false);" not in check_drawer:
+              raise SystemExit("ERROR: No se ha desactivado el botón hamburguesa.")
+
+          print("Botones ARCHIVO y PISTAS configurados correctamente.")
           PY
 
-      # CONSERVAR LA CORRECCIÓN DEL CAMBIO DE COMPÁS
+      # CORRECCIÓN DEL CAMBIO DE COMPÁS
       - name: Fix time signature changes
         run: |
           set -e
@@ -383,6 +445,7 @@ jobs:
           )
 
           start = source.find(signature)
+
           if start < 0:
               raise SystemExit("ERROR: No se encontró changeTimeSignature().")
 
@@ -395,6 +458,7 @@ jobs:
                   depth += 1
               elif source[i] == "}":
                   depth -= 1
+
                   if depth == 0:
                       end = i + 1
                       break
@@ -420,15 +484,17 @@ jobs:
               }"""
 
           source = source[:start] + replacement + source[end:]
+
           path.write_text(source, encoding="utf-8")
           print("Corrección del cambio de compás aplicada.")
           PY
 
-      # GENERAR FUENTES Y COMPILAR
+      # GENERAR FUENTES
       - name: Generate TuxGuitar plugin sources
         working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
         run: gradle --no-daemon :apk:generateSources
 
+      # COMPILAR APK
       - name: Build MetalStudio APK
         working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
         run: gradle --no-daemon :apk:assembleDebug
@@ -437,18 +503,19 @@ jobs:
       - name: Prepare MetalStudio.apk
         run: |
           set -e
+
           APK_DIR="tuxguitar-source/android/build-scripts/tuxguitar-android/apk/build/outputs/apk/debug"
 
-          APK=$(find "$APK_DIR" -maxdepth 1 -type f \
-            -name "tuxguitar-android-2.1.1-debug.apk" | head -n 1)
+          APK=$(find "$APK_DIR" -maxdepth 1 -type f -name "*.apk" | head -n 1)
 
           if [ -z "$APK" ]; then
-            echo "ERROR: No se encuentra el APK."
+            echo "ERROR: No se encuentra ningún APK."
             find "$APK_DIR" -type f
             exit 1
           fi
 
           cp "$APK" MetalStudio.apk
+
           echo "MetalStudio.apk preparado."
 
       # SUBIR INSTALADOR
