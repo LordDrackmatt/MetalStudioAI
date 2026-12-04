@@ -60,7 +60,6 @@ jobs:
               source,
               count=1
           )
-
           if count != 1:
               raise SystemExit("ERROR: applicationId original no encontrado.")
 
@@ -74,7 +73,6 @@ jobs:
               'com.metalstudio.android.assets.demo-songs',
               source
           )
-
           if count != 1:
               raise SystemExit("ERROR: autoridad del proveedor no encontrada.")
 
@@ -86,8 +84,8 @@ jobs:
       - name: Apply MetalStudio branding
         run: |
           set -e
-
           ICON="branding/metalstudio-icon.png"
+          RES="tuxguitar-source/android/TuxGuitar-android/res"
 
           if [ ! -f "$ICON" ]; then
             echo "ERROR: No se encuentra $ICON"
@@ -103,7 +101,6 @@ jobs:
 
           icon = Path("branding/metalstudio-icon.png")
           res = Path("tuxguitar-source/android/TuxGuitar-android/res")
-
           image = Image.open(icon).convert("RGBA")
 
           sizes = {
@@ -116,7 +113,6 @@ jobs:
           for folder, size in sizes.items():
               target_dir = res / folder
               target_dir.mkdir(parents=True, exist_ok=True)
-
               image.resize(
                   (size, size),
                   Image.Resampling.LANCZOS
@@ -139,292 +135,379 @@ jobs:
           print("Nombre e icono actualizados.")
           PY
 
-      # NOMBRES DE LAS SECCIONES
-      - name: Rename drawer sections
+      # BARRA DESLIZABLE CON LOS MENUS ORIGINALES
+      - name: Create scrollable command bar
         run: |
           set -e
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-
-          path = Path("tuxguitar-source/android/TuxGuitar-android/res/values/strings.xml")
-          content = path.read_text(encoding="utf-8")
-
-          changes = {
-              "main_drawer_file": "Archivo",
-              "main_drawer_tracks": "Pistas",
-          }
-
-          for name, value in changes.items():
-              pattern = r'(<string\s+name="' + name + r'"\s*>).*?(</string>)'
-
-              content, count = re.subn(
-                  pattern,
-                  lambda m: m.group(1) + value + m.group(2),
-                  content,
-                  count=1
-              )
-
-              if count != 1:
-                  raise SystemExit("ERROR: No se encontró " + name)
-
-          path.write_text(content, encoding="utf-8")
-          print("Secciones Archivo y Pistas configuradas.")
-          PY
-
-      # BOTONES ARCHIVO Y PISTAS EN LA BARRA ORIGINAL
-      - name: Add Archivo and Pistas buttons
-        run: |
-          set -e
-
           python3 - <<'PY'
           from pathlib import Path
           import re
 
           root = Path("tuxguitar-source/android/TuxGuitar-android")
+          layout = root / "res/layout/view_main.xml"
+          xml = layout.read_text(encoding="utf-8")
 
-          fragment = root / "src/app/tuxguitar/android/fragment/impl/TGMainFragment.java"
-          drawer = root / "src/app/tuxguitar/android/drawer/TGDrawerManager.java"
+          if "main_command_bar" not in xml:
+              toolbar = """    <HorizontalScrollView
+                  android:id="@+id/main_command_bar"
+                  android:layout_width="match_parent"
+                  android:layout_height="48dp"
+                  android:layout_below="@id/main_top"
+                  android:fillViewport="false"
+                  android:scrollbars="none"
+                  android:overScrollMode="never">
 
-          def add_imports(source, imports):
-              class_match = re.search(r'\npublic class ', source)
+                  <LinearLayout
+                      android:id="@+id/main_command_bar_content"
+                      android:layout_width="wrap_content"
+                      android:layout_height="match_parent"
+                      android:orientation="horizontal"
+                      android:gravity="center_vertical"
+                      android:paddingStart="4dp"
+                      android:paddingEnd="4dp" />
 
-              if not class_match:
-                  raise SystemExit("ERROR: No se encontró la declaración de clase.")
+              </HorizontalScrollView>
 
-              for imp in imports:
-                  if imp not in source:
-                      source = source[:class_match.start()] + "\n" + imp + source[class_match.start():]
-                      class_match = re.search(r'\npublic class ', source)
+          """
 
-              return source
+              anchor = re.search(
+                  r'<FrameLayout\b(?=[^>]*android:id="@\+id/main_bottom")[^>]*>',
+                  xml,
+                  re.DOTALL
+              )
 
-          # ------------------------------------------------
-          # 1. TGDrawerManager
-          # ------------------------------------------------
+              if not anchor:
+                  raise SystemExit("ERROR: No se encontró main_bottom en view_main.xml.")
 
-          source = drawer.read_text(encoding="utf-8")
+              xml = xml[:anchor.start()] + toolbar + xml[anchor.start():]
 
-          source = add_imports(source, [
-              "import com.google.android.material.tabs.TabLayout;"
-          ])
-
-          # Añadir el método para abrir cada pestaña.
-          if "public void openDrawerTab(int tabId)" not in source:
-
-              marker = "public void onVisibilityChanged()"
-
-              if marker not in source:
-                  raise SystemExit("ERROR: No se encontró onVisibilityChanged en TGDrawerManager.")
-
-              methods = """
-              public void openDrawerTab(int tabId) {
-                  if (this.drawerView == null || this.drawerLayout == null) {
-                      return;
-                  }
-
-                  if (this.drawerView.getChildCount() == 0) {
-                      return;
-                  }
-
-                  TabLayout tabs = (TabLayout) this.drawerView.findViewById(
-                      R.id.main_drawer_tabHost
-                  );
-
-                  if (tabs != null) {
-                      for (int i = 0; i < tabs.getTabCount(); i++) {
-                          TabLayout.Tab tab = tabs.getTabAt(i);
-
-                          if (tab != null && tab.getTag() instanceof Integer) {
-                              Integer tag = (Integer) tab.getTag();
-
-                              if (tag.intValue() == tabId) {
-                                  tab.select();
-                                  break;
-                              }
-                          }
-                      }
-                  }
-
-                  this.drawerLayout.openDrawer(this.drawerView);
-              }
-
-              """
-
-              source = source.replace(marker, methods + marker, 1)
-
-          # Evitar que el indicador hamburguesa reaparezca
-          # cada vez que se reconstruye el panel lateral.
-          old_indicator = "this.drawerToggle.setDrawerIndicatorEnabled(available);"
-
-          if old_indicator not in source:
-              raise SystemExit("ERROR: No se encontró la configuración original del indicador.")
-
-          source = source.replace(
-              old_indicator,
-              "this.drawerToggle.setDrawerIndicatorEnabled(false);",
-              1
+          body = re.search(
+              r'<FrameLayout\b(?=[^>]*android:id="@\+id/main_body")[^>]*>',
+              xml,
+              re.DOTALL
           )
 
-          drawer.write_text(source, encoding="utf-8")
+          if not body:
+              raise SystemExit("ERROR: No se encontró main_body.")
 
-          # ------------------------------------------------
-          # 2. TGMainFragment
-          # ------------------------------------------------
+          body_tag = body.group(0)
 
-          source = fragment.read_text(encoding="utf-8")
+          if 'android:layout_below="@id/main_command_bar"' not in body_tag:
+              if re.search(r'android:layout_below="[^"]+"', body_tag):
+                  body_tag = re.sub(
+                      r'android:layout_below="[^"]+"',
+                      'android:layout_below="@id/main_command_bar"',
+                      body_tag,
+                      count=1
+                  )
+              else:
+                  body_tag = body_tag[:-1] + \
+                      ' android:layout_below="@id/main_command_bar">'
 
-          source = add_imports(source, [
-              "import android.view.Gravity;",
-              "import android.view.ViewGroup;",
+              xml = xml[:body.start()] + body_tag + xml[body.end():]
+
+          layout.write_text(xml, encoding="utf-8")
+          print("Barra horizontal insertada y área de partituras recolocada.")
+
+          java = root / "src/app/tuxguitar/android/menu/controller/impl/fragment/TGMainMenu.java"
+          source = java.read_text(encoding="utf-8")
+
+          imports = [
               "import android.widget.Button;",
               "import android.widget.LinearLayout;",
-              "import androidx.appcompat.app.ActionBar;",
-              "import app.tuxguitar.android.activity.TGActivity;",
-          ])
+              "import android.view.ViewGroup;",
+              "import android.util.TypedValue;"
+          ]
 
-          # Sustitución flexible del onPostCreate original.
-          pattern = (
-              r'@Override\s+'
-              r'public void onPostCreate\s*\(\s*Bundle savedInstanceState\s*\)\s*'
-              r'\{\s*'
-              r'this\.attachInstance\s*\(\s*\)\s*;\s*'
-              r'this\.createActionBar\s*\(\s*true\s*,\s*false\s*,\s*R\.string\.app_name\s*\)\s*;\s*'
-              r'\}'
-          )
+          for imp in imports:
+              if imp not in source:
+                  source = source.replace(
+                      "import android.view.View;",
+                      "import android.view.View;\n" + imp,
+                      1
+                  )
 
-          replacement = """
-          @Override
-          public void onPostCreate(Bundle savedInstanceState) {
-              this.attachInstance();
-              this.createActionBar(true, false, R.string.app_name);
-              this.configureArchivoPistasBar();
+          call = "this.updateTempoDisplay();"
+          if "this.initializeCommandBar(menu);" not in source:
+              if call not in source:
+                  raise SystemExit("ERROR: No se encontró updateTempoDisplay().")
+
+              source = source.replace(
+                  call,
+                  call + "\n\t\tthis.initializeCommandBar(menu);",
+                  1
+              )
+
+          method = r'''
+          private int commandBarDp(float value) {
+              return (int) (value * getActivity().getResources()
+                  .getDisplayMetrics().density + 0.5f);
           }
 
-          private int dp(float value) {
-              return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
-          }
+          private void addCommandButton(
+              LinearLayout bar,
+              Menu menu,
+              int itemId,
+              TGActionProcessorListener processor
+          ) {
+              android.view.MenuItem item = menu.findItem(itemId);
 
-          private void configureArchivoPistasBar() {
-              final TGActivity activity = (TGActivity) getActivity();
-
-              if (activity == null) {
-                  return;
+              if (item == null) {
+                  throw new IllegalStateException(
+                      "No existe el elemento de menú: " + itemId
+                  );
               }
 
-              ActionBar actionBar = activity.getSupportActionBar();
+              CharSequence title = item.getTitle();
+              item.setVisible(false);
 
-              if (actionBar == null) {
-                  return;
-              }
+              Button button = new Button(getActivity());
+              button.setText(title + "  ▾");
+              button.setAllCaps(false);
+              button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+              button.setMinHeight(0);
+              button.setMinimumHeight(commandBarDp(40));
+              button.setPadding(
+                  commandBarDp(12),
+                  0,
+                  commandBarDp(12),
+                  0
+              );
 
-              LinearLayout buttons = new LinearLayout(activity);
-              buttons.setOrientation(LinearLayout.HORIZONTAL);
-              buttons.setGravity(Gravity.CENTER_VERTICAL);
-
-              Button archivo = new Button(activity);
-              archivo.setText("ARCHIVO");
-              archivo.setAllCaps(false);
-              archivo.setTextSize(13);
-              archivo.setMinWidth(0);
-              archivo.setMinimumWidth(0);
-              archivo.setMinimumHeight(dp(40));
-              archivo.setPadding(dp(9), 0, dp(9), 0);
-
-              Button pistas = new Button(activity);
-              pistas.setText("PISTAS");
-              pistas.setAllCaps(false);
-              pistas.setTextSize(13);
-              pistas.setMinWidth(0);
-              pistas.setMinimumWidth(0);
-              pistas.setMinimumHeight(dp(40));
-              pistas.setPadding(dp(9), 0, dp(9), 0);
-
-              LinearLayout.LayoutParams buttonParams =
+              LinearLayout.LayoutParams params =
                   new LinearLayout.LayoutParams(
                       ViewGroup.LayoutParams.WRAP_CONTENT,
                       ViewGroup.LayoutParams.MATCH_PARENT
                   );
 
-              buttonParams.setMargins(dp(2), 0, dp(2), 0);
+              params.setMargins(
+                  commandBarDp(3),
+                  commandBarDp(3),
+                  commandBarDp(3),
+                  commandBarDp(3)
+              );
 
-              buttons.addView(archivo, buttonParams);
-              buttons.addView(pistas, buttonParams);
+              button.setLayoutParams(params);
+              button.setOnClickListener(processor);
+              bar.addView(button);
+          }
 
-              archivo.setOnClickListener(new View.OnClickListener() {
-                  @Override
-                  public void onClick(View view) {
-                      activity.getDrawerManager().openDrawerTab(
-                          R.id.main_drawer_file_tab
-                      );
-                  }
-              });
+          private void initializeCommandBar(Menu menu) {
+              View target = getActivity().findViewById(
+                  R.id.main_command_bar_content
+              );
 
-              pistas.setOnClickListener(new View.OnClickListener() {
-                  @Override
-                  public void onClick(View view) {
-                      activity.getDrawerManager().openDrawerTab(
-                          R.id.main_drawer_track_tab
-                      );
-                  }
-              });
+              if (!(target instanceof LinearLayout)) {
+                  throw new IllegalStateException(
+                      "No se encontró la barra de comandos de MetalStudio."
+                  );
+              }
+
+              LinearLayout bar = (LinearLayout) target;
+              bar.removeAllViews();
+
+              addCommandButton(
+                  bar, menu, R.id.action_menu_edit,
+                  createContextMenuActionProcessor(new TGEditMenu(getActivity()))
+              );
+
+              addCommandButton(
+                  bar, menu, R.id.action_menu_view,
+                  createContextMenuActionProcessor(new TGViewMenu(getActivity()))
+              );
+
+              addCommandButton(
+                  bar, menu, R.id.action_menu_composition,
+                  createContextMenuActionProcessor(new TGCompositionMenu(getActivity()))
+              );
+
+              addCommandButton(
+                  bar, menu, R.id.action_menu_track,
+                  createContextMenuActionProcessor(new TGTrackMenu(getActivity()))
+              );
+
+              addCommandButton(
+                  bar, menu, R.id.action_menu_measure,
+                  createContextMenuActionProcessor(new TGMeasureMenu(getActivity()))
+              );
+
+              addCommandButton(
+                  bar, menu, R.id.action_menu_beat,
+                  createContextMenuActionProcessor(new TGBeatMenu(getActivity()))
+              );
+
+              addCommandButton(
+                  bar, menu, R.id.action_menu_duration,
+                  createContextMenuActionProcessor(new TGDurationMenu(getActivity()))
+              );
+
+              addCommandButton(
+                  bar, menu, R.id.action_menu_dynamic,
+                  createContextMenuActionProcessor(new TGVelocityMenu(getActivity()))
+              );
+
+              addCommandButton(
+                  bar, menu, R.id.action_menu_effects,
+                  createContextMenuActionProcessor(new TGEffectMenu(getActivity()))
+              );
+
+              addCommandButton(
+                  bar, menu, R.id.action_menu_transport,
+                  createContextMenuActionProcessor(new TGTransportMenu(getActivity()))
+              );
+
+              addCommandButton(
+                  bar, menu, R.id.action_menu_settings,
+                  createFragmentActionProcessor(new TGPreferencesFragmentController())
+              );
+          }
+          '''
+
+          if "private void initializeCommandBar(Menu menu)" not in source:
+              marker = "public void updateTempoDisplay()"
+              if marker not in source:
+                  raise SystemExit("ERROR: No se encontró el punto de inserción Java.")
+
+              source = source.replace(
+                  marker,
+                  method + "\n\t" + marker,
+                  1
+              )
+
+          java.write_text(source, encoding="utf-8")
+          print("Los once botones están conectados a los menús originales.")
+          PY
+
+      # BOTONES ARCHIVO Y PISTAS EN LA BARRA SUPERIOR ORIGINAL
+      - name: Replace hamburger with Archivo and Pistas buttons
+        run: |
+          set -e
+          python3 - <<'PY'
+          from pathlib import Path
+
+          root = Path("tuxguitar-source/android/TuxGuitar-android")
+          fragment = root / "src/app/tuxguitar/android/fragment/impl/TGMainFragment.java"
+          source = fragment.read_text(encoding="utf-8")
+
+          imports = [
+              "import android.view.Gravity;",
+              "import android.view.ViewGroup;",
+              "import android.widget.LinearLayout;",
+              "import android.widget.TextView;",
+              "import android.util.TypedValue;",
+              "import android.graphics.Color;",
+              "import androidx.appcompat.app.ActionBar;",
+              "import app.tuxguitar.android.activity.TGActivity;"
+          ]
+          for imp in imports:
+              if imp not in source:
+                  source = source.replace("import android.view.View;", "import android.view.View;\n" + imp, 1)
+
+          call = "this.createActionBar(true, false, R.string.app_name);"
+          if "this.configureArchivoPistas();" not in source:
+              if call not in source:
+                  raise SystemExit("ERROR: No se encontró createActionBar en TGMainFragment.")
+              source = source.replace(call, call + "\n\t\tthis.configureArchivoPistas();", 1)
+
+          method = r'''
+          private int topButtonDp(TGActivity activity, int value) {
+              return (int) (value * activity.getResources().getDisplayMetrics().density + 0.5f);
+          }
+
+          private TextView createArchivoPistasButton(TGActivity activity, String title, int tabId) {
+              TextView button = new TextView(activity);
+              button.setText(title);
+              button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+              button.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
+              button.setTextColor(Color.WHITE);
+              button.setGravity(Gravity.CENTER);
+              button.setPadding(topButtonDp(activity, 13), 0, topButtonDp(activity, 13), 0);
+              TypedValue background = new TypedValue();
+              if (activity.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, background, true)) {
+                  button.setBackgroundResource(background.resourceId);
+              }
+              button.setOnClickListener(view -> activity.getDrawerManager().openDrawerTab(tabId));
+              return button;
+          }
+
+          private void configureArchivoPistas() {
+              if (!(getActivity() instanceof TGActivity)) return;
+              TGActivity activity = (TGActivity) getActivity();
+              ActionBar actionBar = activity.getSupportActionBar();
+              if (actionBar == null) return;
+
+              LinearLayout navigation = new LinearLayout(activity);
+              navigation.setOrientation(LinearLayout.HORIZONTAL);
+              navigation.setGravity(Gravity.CENTER_VERTICAL);
+
+              TextView archivo = createArchivoPistasButton(activity, "ARCHIVO", R.id.main_drawer_file_tab);
+              TextView pistas = createArchivoPistasButton(activity, "PISTAS", R.id.main_drawer_track_tab);
+              View separator = new View(activity);
+              separator.setBackgroundColor(0x55FFFFFF);
+
+              navigation.addView(archivo, new LinearLayout.LayoutParams(
+                  ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+              navigation.addView(separator, new LinearLayout.LayoutParams(
+                  topButtonDp(activity, 1), topButtonDp(activity, 22)));
+              navigation.addView(pistas, new LinearLayout.LayoutParams(
+                  ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
               actionBar.setDisplayHomeAsUpEnabled(false);
-              actionBar.setHomeButtonEnabled(false);
               actionBar.setDisplayShowHomeEnabled(false);
               actionBar.setDisplayShowTitleEnabled(false);
               actionBar.setDisplayShowCustomEnabled(true);
-
               ActionBar.LayoutParams params = new ActionBar.LayoutParams(
-                  ViewGroup.LayoutParams.WRAP_CONTENT,
-                  ViewGroup.LayoutParams.MATCH_PARENT,
-                  Gravity.START | Gravity.CENTER_VERTICAL
-              );
-
-              actionBar.setCustomView(buttons, params);
+                  ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT,
+                  Gravity.START | Gravity.CENTER_VERTICAL);
+              actionBar.setCustomView(navigation, params);
           }
-          """
-
-          source, count = re.subn(
-              pattern,
-              lambda match: replacement,
-              source,
-              count=1
-          )
-
-          if count != 1:
-              raise SystemExit(
-                  "ERROR: No se pudo sustituir onPostCreate de TGMainFragment."
-              )
-
+          '''
+          if "private void configureArchivoPistas()" not in source:
+              marker = "public void attachInstance()"
+              if marker not in source:
+                  raise SystemExit("ERROR: No se encontró el punto de inserción de TGMainFragment.")
+              source = source.replace(marker, method + "\n\t" + marker, 1)
           fragment.write_text(source, encoding="utf-8")
 
-          # Comprobaciones finales de las modificaciones.
-          check_fragment = fragment.read_text(encoding="utf-8")
-          check_drawer = drawer.read_text(encoding="utf-8")
+          drawer = root / "src/app/tuxguitar/android/drawer/TGDrawerManager.java"
+          source = drawer.read_text(encoding="utf-8")
+          imp = "import com.google.android.material.tabs.TabLayout;"
+          if imp not in source:
+              source = source.replace("import androidx.drawerlayout.widget.DrawerLayout;",
+                                      "import androidx.drawerlayout.widget.DrawerLayout;\n" + imp, 1)
 
-          required_fragment = [
-              "configureArchivoPistasBar()",
-              'archivo.setText("ARCHIVO")',
-              'pistas.setText("PISTAS")',
-              "R.id.main_drawer_file_tab",
-              "R.id.main_drawer_track_tab",
-          ]
+          method = r'''
+          public void openDrawerTab(int tabId) {
+              if (this.drawerView == null || this.drawerLayout == null) return;
+              View tabsView = this.drawerView.findViewById(R.id.main_drawer_tabHost);
+              if (tabsView instanceof TabLayout) {
+                  TabLayout tabs = (TabLayout) tabsView;
+                  for (int i = 0; i < tabs.getTabCount(); i++) {
+                      TabLayout.Tab tab = tabs.getTabAt(i);
+                      if (tab != null && tab.getTag() instanceof Integer
+                          && ((Integer) tab.getTag()).intValue() == tabId) {
+                          tab.select();
+                          break;
+                      }
+                  }
+              }
+              this.drawerLayout.openDrawer(this.drawerView);
+          }
 
-          for item in required_fragment:
-              if item not in check_fragment:
-                  raise SystemExit("ERROR: Falta modificación en TGMainFragment: " + item)
+          '''
+          if "public void openDrawerTab(int tabId)" not in source:
+              marker = "public void onVisibilityChanged()"
+              if marker not in source:
+                  raise SystemExit("ERROR: No se encontró el punto de inserción de TGDrawerManager.")
+              source = source.replace(marker, method + marker, 1)
 
-          if "public void openDrawerTab(int tabId)" not in check_drawer:
-              raise SystemExit("ERROR: Falta openDrawerTab en TGDrawerManager.")
-
-          if "this.drawerToggle.setDrawerIndicatorEnabled(false);" not in check_drawer:
-              raise SystemExit("ERROR: No se ha desactivado el botón hamburguesa.")
-
-          print("Botones ARCHIVO y PISTAS configurados correctamente.")
+          source = source.replace("this.drawerToggle.setDrawerIndicatorEnabled(available);",
+                                  "this.drawerToggle.setDrawerIndicatorEnabled(false);", 1)
+          drawer.write_text(source, encoding="utf-8")
+          print("Botones Archivo y Pistas añadidos; barra de comandos y menús originales conservados.")
           PY
 
-      # CORRECCIÓN DEL CAMBIO DE COMPÁS
+      # CONSERVAR LA CORRECCION DEL CAMBIO DE COMPAS
       - name: Fix time signature changes
         run: |
           set -e
@@ -445,7 +528,6 @@ jobs:
           )
 
           start = source.find(signature)
-
           if start < 0:
               raise SystemExit("ERROR: No se encontró changeTimeSignature().")
 
@@ -458,7 +540,6 @@ jobs:
                   depth += 1
               elif source[i] == "}":
                   depth -= 1
-
                   if depth == 0:
                       end = i + 1
                       break
@@ -484,17 +565,15 @@ jobs:
               }"""
 
           source = source[:start] + replacement + source[end:]
-
           path.write_text(source, encoding="utf-8")
           print("Corrección del cambio de compás aplicada.")
           PY
 
-      # GENERAR FUENTES
+      # GENERAR FUENTES Y COMPILAR
       - name: Generate TuxGuitar plugin sources
         working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
         run: gradle --no-daemon :apk:generateSources
 
-      # COMPILAR APK
       - name: Build MetalStudio APK
         working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
         run: gradle --no-daemon :apk:assembleDebug
@@ -503,19 +582,18 @@ jobs:
       - name: Prepare MetalStudio.apk
         run: |
           set -e
-
           APK_DIR="tuxguitar-source/android/build-scripts/tuxguitar-android/apk/build/outputs/apk/debug"
 
-          APK=$(find "$APK_DIR" -maxdepth 1 -type f -name "*.apk" | head -n 1)
+          APK=$(find "$APK_DIR" -maxdepth 1 -type f \
+            -name "tuxguitar-android-2.1.1-debug.apk" | head -n 1)
 
           if [ -z "$APK" ]; then
-            echo "ERROR: No se encuentra ningún APK."
+            echo "ERROR: No se encuentra el APK."
             find "$APK_DIR" -type f
             exit 1
           fi
 
           cp "$APK" MetalStudio.apk
-
           echo "MetalStudio.apk preparado."
 
       # SUBIR INSTALADOR
