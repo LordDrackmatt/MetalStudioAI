@@ -1,4 +1,4 @@
-name: Build MetalStudio Score - TuxGuitar
+name: Build MetalStudio Android
 
 on:
   push:
@@ -35,7 +35,7 @@ jobs:
         with:
           packages: 'platform-tools'
 
-      - name: Install Android 35 SDK
+      - name: Install Android SDK 35
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
       - name: Set up Gradle 8.9
@@ -43,7 +43,82 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Fix time signature changes without moving later measures
+      # --------------------------------------------------
+      # NOMBRE E ICONO DE METALSTUDIO
+      # --------------------------------------------------
+
+      - name: Apply MetalStudio branding
+        run: |
+          set -e
+
+          ICON="branding/metalstudio-icon.png"
+          RES="tuxguitar-source/android/TuxGuitar-android/res"
+
+          if [ ! -f "$ICON" ]; then
+            echo "ERROR: No se encuentra $ICON"
+            exit 1
+          fi
+
+          python3 -m pip install --quiet Pillow
+
+          python3 - <<'PY'
+          from PIL import Image
+          from pathlib import Path
+          import re
+
+          icon = Path("branding/metalstudio-icon.png")
+          res = Path("tuxguitar-source/android/TuxGuitar-android/res")
+
+          image = Image.open(icon).convert("RGBA")
+
+          sizes = {
+              "drawable-mdpi": 48,
+              "drawable-hdpi": 72,
+              "drawable-xhdpi": 96,
+              "drawable-xxhdpi": 144,
+          }
+
+          for folder, size in sizes.items():
+              target_dir = res / folder
+              target_dir.mkdir(parents=True, exist_ok=True)
+
+              target = target_dir / "ic_launcher.png"
+
+              resized = image.resize(
+                  (size, size),
+                  Image.Resampling.LANCZOS
+              )
+
+              resized.save(target, format="PNG")
+              print(f"Icono creado: {target}")
+
+          strings = res / "values" / "strings.xml"
+          content = strings.read_text(encoding="utf-8")
+
+          pattern = r'(<string\s+name="app_name"\s*>).*?(</string>)'
+
+          content, count = re.subn(
+              pattern,
+              r'\1MetalStudio\2',
+              content,
+              count=1
+          )
+
+          if count != 1:
+              raise SystemExit(
+                  "ERROR: no se pudo cambiar app_name."
+              )
+
+          strings.write_text(content, encoding="utf-8")
+
+          print("Nombre de aplicación cambiado a MetalStudio.")
+          PY
+
+      # --------------------------------------------------
+      # CORRECCIÓN DEL CAMBIO DE COMPÁS
+      # --------------------------------------------------
+
+      - name: Fix time signature changes
         run: |
           python3 - <<'PY'
           from pathlib import Path
@@ -111,36 +186,45 @@ jobs:
           source = source[:start] + replacement + source[end:]
           path.write_text(source, encoding="utf-8")
 
-          print("OK: método changeTimeSignature actualizado.")
-          print("OK: no se han modificado las opciones visuales.")
+          print("Corrección del cambio de compás aplicada.")
           PY
+
+      # --------------------------------------------------
+      # COMPILACIÓN
+      # --------------------------------------------------
 
       - name: Generate TuxGuitar plugin sources
         working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
         run: gradle --no-daemon :apk:generateSources
 
-      - name: Build TuxGuitar Android APK
+      - name: Build MetalStudio APK
         working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
         run: gradle --no-daemon :apk:assembleDebug
 
-      - name: Rename installer to MetalStudio.apk
+      # --------------------------------------------------
+      # PREPARAR APK
+      # --------------------------------------------------
+
+      - name: Prepare MetalStudio.apk
         run: |
+          set -e
+
           APK_DIR="tuxguitar-source/android/build-scripts/tuxguitar-android/apk/build/outputs/apk/debug"
 
-          APK=$(find "$APK_DIR" -maxdepth 1 -type f -name "tuxguitar-android-2.1.1-debug.apk" | head -n 1)
+          APK=$(find "$APK_DIR" -maxdepth 1 -type f \
+            -name "tuxguitar-android-2.1.1-debug.apk" | head -n 1)
 
           if [ -z "$APK" ]; then
-            echo "ERROR: no se encuentra el instalador original."
-            echo "Archivos APK encontrados:"
-            find "$APK_DIR" -maxdepth 1 -type f -name "*.apk"
+            echo "ERROR: no se encuentra el APK."
+            find "$APK_DIR" -type f
             exit 1
           fi
 
           cp "$APK" MetalStudio.apk
 
-          echo "Instalador preparado: MetalStudio.apk"
+          echo "APK preparado correctamente."
 
-      - name: Upload MetalStudio installer
+      - name: Upload MetalStudio
         uses: actions/upload-artifact@v4
         with:
           name: MetalStudio
