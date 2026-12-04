@@ -43,10 +43,61 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      # --------------------------------------------------
-      # NOMBRE E ICONO DE METALSTUDIO
-      # --------------------------------------------------
+      # IDENTIDAD INDEPENDIENTE DE METALSTUDIO
+      - name: Set independent MetalStudio package
+        run: |
+          set -e
 
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          gradle = Path(
+              "tuxguitar-source/android/build-scripts/"
+              "tuxguitar-android/apk/build.gradle"
+          )
+
+          source = gradle.read_text(encoding="utf-8")
+
+          source, count = re.subn(
+              r'applicationId\s+["\']app\.tuxguitar\.android\.application["\']',
+              'applicationId "com.metalstudio.android"',
+              source,
+              count=1
+          )
+
+          if count != 1:
+              raise SystemExit(
+                  "ERROR: no se pudo cambiar el applicationId."
+              )
+
+          gradle.write_text(source, encoding="utf-8")
+
+          manifest = Path(
+              "tuxguitar-source/android/build-scripts/"
+              "tuxguitar-android/apk/src/main/AndroidManifest.xml"
+          )
+
+          source = manifest.read_text(encoding="utf-8")
+
+          source, count = re.subn(
+              r'app\.tuxguitar\.android\.assets\.demo-songs',
+              'com.metalstudio.android.assets.demo-songs',
+              source
+          )
+
+          if count != 1:
+              raise SystemExit(
+                  "ERROR: no se pudo cambiar la autoridad del proveedor."
+              )
+
+          manifest.write_text(source, encoding="utf-8")
+
+          print("Application ID: com.metalstudio.android")
+          print("Proveedor de archivos: MetalStudio independiente")
+          PY
+
+      # NOMBRE E ICONO
       - name: Apply MetalStudio branding
         run: |
           set -e
@@ -105,26 +156,22 @@ jobs:
           )
 
           if count != 1:
-              raise SystemExit(
-                  "ERROR: no se pudo cambiar app_name."
-              )
+              raise SystemExit("ERROR: no se pudo cambiar app_name.")
 
           strings.write_text(content, encoding="utf-8")
 
-          print("Nombre de aplicación cambiado a MetalStudio.")
+          print("Nombre cambiado a MetalStudio.")
           PY
 
-      # --------------------------------------------------
-      # CORRECCIÓN DEL CAMBIO DE COMPÁS
-      # --------------------------------------------------
-
+      # CORRECCION DEL CAMBIO DE COMPAS
       - name: Fix time signature changes
         run: |
           python3 - <<'PY'
           from pathlib import Path
 
           path = Path(
-              "tuxguitar-source/common/TuxGuitar-lib/src/main/java/app/tuxguitar/song/managers/TGSongManager.java"
+              "tuxguitar-source/common/TuxGuitar-lib/src/main/java/"
+              "app/tuxguitar/song/managers/TGSongManager.java"
           )
 
           source = path.read_text(encoding="utf-8")
@@ -184,27 +231,23 @@ jobs:
               }"""
 
           source = source[:start] + replacement + source[end:]
+
           path.write_text(source, encoding="utf-8")
 
-          print("Corrección del cambio de compás aplicada.")
+          print("Correccion del cambio de compas aplicada.")
           PY
 
-      # --------------------------------------------------
-      # COMPILACIÓN
-      # --------------------------------------------------
-
+      # GENERAR FUENTES
       - name: Generate TuxGuitar plugin sources
         working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
         run: gradle --no-daemon :apk:generateSources
 
+      # COMPILAR
       - name: Build MetalStudio APK
         working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
         run: gradle --no-daemon :apk:assembleDebug
 
-      # --------------------------------------------------
-      # PREPARAR APK
-      # --------------------------------------------------
-
+      # PREPARAR INSTALADOR
       - name: Prepare MetalStudio.apk
         run: |
           set -e
@@ -222,8 +265,9 @@ jobs:
 
           cp "$APK" MetalStudio.apk
 
-          echo "APK preparado correctamente."
+          echo "Instalador independiente preparado."
 
+      # SUBIR INSTALADOR
       - name: Upload MetalStudio
         uses: actions/upload-artifact@v4
         with:
