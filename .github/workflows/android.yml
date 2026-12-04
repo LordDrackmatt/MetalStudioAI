@@ -43,20 +43,15 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      # IDENTIDAD INDEPENDIENTE DE METALSTUDIO
+      # IDENTIDAD INDEPENDIENTE
       - name: Set independent MetalStudio package
         run: |
           set -e
-
           python3 - <<'PY'
           from pathlib import Path
           import re
 
-          gradle = Path(
-              "tuxguitar-source/android/build-scripts/"
-              "tuxguitar-android/apk/build.gradle"
-          )
-
+          gradle = Path("tuxguitar-source/android/build-scripts/tuxguitar-android/apk/build.gradle")
           source = gradle.read_text(encoding="utf-8")
 
           source, count = re.subn(
@@ -65,43 +60,30 @@ jobs:
               source,
               count=1
           )
-
           if count != 1:
-              raise SystemExit(
-                  "ERROR: no se pudo cambiar el applicationId."
-              )
+              raise SystemExit("ERROR: applicationId no encontrado.")
 
           gradle.write_text(source, encoding="utf-8")
 
-          manifest = Path(
-              "tuxguitar-source/android/build-scripts/"
-              "tuxguitar-android/apk/src/main/AndroidManifest.xml"
-          )
-
+          manifest = Path("tuxguitar-source/android/build-scripts/tuxguitar-android/apk/src/main/AndroidManifest.xml")
           source = manifest.read_text(encoding="utf-8")
-
           source, count = re.subn(
               r'app\.tuxguitar\.android\.assets\.demo-songs',
               'com.metalstudio.android.assets.demo-songs',
               source
           )
-
           if count != 1:
-              raise SystemExit(
-                  "ERROR: no se pudo cambiar la autoridad del proveedor."
-              )
+              raise SystemExit("ERROR: autoridad del proveedor no encontrada.")
 
           manifest.write_text(source, encoding="utf-8")
+          print("Identidad independiente configurada.")
 
-          print("Application ID: com.metalstudio.android")
-          print("Proveedor de archivos: MetalStudio independiente")
           PY
 
       # NOMBRE E ICONO
       - name: Apply MetalStudio branding
         run: |
           set -e
-
           ICON="branding/metalstudio-icon.png"
           RES="tuxguitar-source/android/TuxGuitar-android/res"
 
@@ -119,7 +101,6 @@ jobs:
 
           icon = Path("branding/metalstudio-icon.png")
           res = Path("tuxguitar-source/android/TuxGuitar-android/res")
-
           image = Image.open(icon).convert("RGBA")
 
           sizes = {
@@ -132,35 +113,202 @@ jobs:
           for folder, size in sizes.items():
               target_dir = res / folder
               target_dir.mkdir(parents=True, exist_ok=True)
-
-              target = target_dir / "ic_launcher.png"
-
-              resized = image.resize(
-                  (size, size),
-                  Image.Resampling.LANCZOS
+              image.resize((size, size), Image.Resampling.LANCZOS).save(
+                  target_dir / "ic_launcher.png"
               )
-
-              resized.save(target, format="PNG")
-              print(f"Icono creado: {target}")
 
           strings = res / "values" / "strings.xml"
           content = strings.read_text(encoding="utf-8")
-
-          pattern = r'(<string\s+name="app_name"\s*>).*?(</string>)'
-
           content, count = re.subn(
-              pattern,
+              r'(<string\s+name="app_name"\s*>).*?(</string>)',
               r'\1MetalStudio\2',
               content,
               count=1
           )
-
           if count != 1:
-              raise SystemExit("ERROR: no se pudo cambiar app_name.")
+              raise SystemExit("ERROR: no se pudo cambiar el nombre.")
 
           strings.write_text(content, encoding="utf-8")
+          print("Nombre e icono actualizados.")
+          PY
 
-          print("Nombre cambiado a MetalStudio.")
+      # BARRA HORIZONTAL DE COMANDOS
+      - name: Create scrollable command bar
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          layout = Path(
+              "tuxguitar-source/android/TuxGuitar-android/res/layout/view_main.xml"
+          )
+
+          xml = layout.read_text(encoding="utf-8")
+
+          if "main_command_bar" not in xml:
+              anchor = '''    <FrameLayout
+              android:id="@+id/main_bottom"'''
+
+              toolbar = '''    <HorizontalScrollView
+                  android:id="@+id/main_command_bar"
+                  android:layout_width="match_parent"
+                  android:layout_height="48dp"
+                  android:layout_below="@id/main_top"
+                  android:fillViewport="false"
+                  android:scrollbars="none"
+                  android:overScrollMode="never">
+
+                  <LinearLayout
+                      android:id="@+id/main_command_bar_content"
+                      android:layout_width="wrap_content"
+                      android:layout_height="match_parent"
+                      android:orientation="horizontal"
+                      android:gravity="center_vertical"
+                      android:paddingStart="4dp"
+                      android:paddingEnd="4dp" />
+
+              </HorizontalScrollView>
+
+          '''
+
+              if anchor not in xml:
+                  raise SystemExit("ERROR: no se encontró main_bottom.")
+
+              xml = xml.replace(anchor, toolbar + anchor, 1)
+
+              old = 'android:layout_below="@+id/main_top"'
+              new = 'android:layout_below="@id/main_command_bar"'
+
+              if old not in xml:
+                  raise SystemExit("ERROR: no se encontró la posición del área de partituras.")
+
+              xml = xml.replace(old, new, 1)
+              layout.write_text(xml, encoding="utf-8")
+
+          print("Barra horizontal creada.")
+
+          java = Path(
+              "tuxguitar-source/android/TuxGuitar-android/src/app/tuxguitar/android/menu/controller/impl/fragment/TGMainMenu.java"
+          )
+
+          source = java.read_text(encoding="utf-8")
+
+          imports = [
+              "import android.widget.Button;",
+              "import android.widget.LinearLayout;",
+              "import android.view.ViewGroup;",
+              "import android.util.TypedValue;"
+          ]
+
+          for imp in imports:
+              if imp not in source:
+                  source = source.replace(
+                      "import android.view.View;",
+                      "import android.view.View;\n" + imp,
+                      1
+                  )
+
+          call = "this.updateTempoDisplay();"
+          if "this.initializeCommandBar(menu);" not in source:
+              if call not in source:
+                  raise SystemExit("ERROR: no se encontró updateTempoDisplay().")
+              source = source.replace(
+                  call,
+                  call + "\n\t\tthis.initializeCommandBar(menu);",
+                  1
+              )
+
+          method = r'''
+          private int dp(float value) {
+              return (int) (value * getActivity().getResources()
+                  .getDisplayMetrics().density + 0.5f);
+          }
+
+          private void addCommandButton(
+              LinearLayout bar,
+              Menu menu,
+              int itemId,
+              View.OnClickListener listener
+          ) {
+              CharSequence title = menu.findItem(itemId).getTitle();
+              menu.findItem(itemId).setVisible(false);
+
+              Button button = new Button(getActivity());
+              button.setText(title + "  ▾");
+              button.setAllCaps(false);
+              button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+              button.setMinHeight(0);
+              button.setMinimumHeight(dp(40));
+              button.setPadding(dp(12), 0, dp(12), 0);
+
+              LinearLayout.LayoutParams params =
+                  new LinearLayout.LayoutParams(
+                      ViewGroup.LayoutParams.WRAP_CONTENT,
+                      ViewGroup.LayoutParams.MATCH_PARENT
+                  );
+
+              params.setMargins(dp(3), dp(3), dp(3), dp(3));
+              button.setLayoutParams(params);
+              button.setOnClickListener(listener);
+              bar.addView(button);
+          }
+
+          private void initializeCommandBar(Menu menu) {
+              View target = getActivity().findViewById(
+                  R.id.main_command_bar_content
+              );
+
+              if (!(target instanceof LinearLayout)) {
+                  throw new IllegalStateException(
+                      "No se encontró la barra de comandos de MetalStudio."
+                  );
+              }
+
+              LinearLayout bar = (LinearLayout) target;
+              bar.removeAllViews();
+
+              addCommandButton(bar, menu, R.id.action_menu_edit,
+                  createContextMenuActionProcessor(new TGEditMenu(getActivity())));
+
+              addCommandButton(bar, menu, R.id.action_menu_view,
+                  createContextMenuActionProcessor(new TGViewMenu(getActivity())));
+
+              addCommandButton(bar, menu, R.id.action_menu_composition,
+                  createContextMenuActionProcessor(new TGCompositionMenu(getActivity())));
+
+              addCommandButton(bar, menu, R.id.action_menu_track,
+                  createContextMenuActionProcessor(new TGTrackMenu(getActivity())));
+
+              addCommandButton(bar, menu, R.id.action_menu_measure,
+                  createContextMenuActionProcessor(new TGMeasureMenu(getActivity())));
+
+              addCommandButton(bar, menu, R.id.action_menu_beat,
+                  createContextMenuActionProcessor(new TGBeatMenu(getActivity())));
+
+              addCommandButton(bar, menu, R.id.action_menu_duration,
+                  createContextMenuActionProcessor(new TGDurationMenu(getActivity())));
+
+              addCommandButton(bar, menu, R.id.action_menu_dynamic,
+                  createContextMenuActionProcessor(new TGVelocityMenu(getActivity())));
+
+              addCommandButton(bar, menu, R.id.action_menu_effects,
+                  createContextMenuActionProcessor(new TGEffectMenu(getActivity())));
+
+              addCommandButton(bar, menu, R.id.action_menu_transport,
+                  createContextMenuActionProcessor(new TGTransportMenu(getActivity())));
+
+              addCommandButton(bar, menu, R.id.action_menu_settings,
+                  createFragmentActionProcessor(new TGPreferencesFragmentController()));
+          }
+          '''
+
+          if "private void initializeCommandBar(Menu menu)" not in source:
+              marker = "public void updateTempoDisplay()"
+              if marker not in source:
+                  raise SystemExit("ERROR: no se encontró el punto de inserción Java.")
+              source = source.replace(marker, method + "\n\t" + marker, 1)
+
+          java.write_text(source, encoding="utf-8")
+          print("Botones desplegables conectados a los menús originales.")
           PY
 
       # CORRECCION DEL CAMBIO DE COMPAS
@@ -183,19 +331,10 @@ jobs:
           )
 
           start = source.find(signature)
-
           if start < 0:
-              raise SystemExit(
-                  "ERROR: no se encontró changeTimeSignature()."
-              )
+              raise SystemExit("ERROR: no se encontró changeTimeSignature().")
 
           brace_start = source.find("{", start)
-
-          if brace_start < 0:
-              raise SystemExit(
-                  "ERROR: no se encontró el inicio del método."
-              )
-
           depth = 0
           end = -1
 
@@ -209,9 +348,7 @@ jobs:
                       break
 
           if end < 0:
-              raise SystemExit(
-                  "ERROR: no se pudo localizar el final del método."
-              )
+              raise SystemExit("ERROR: final del método no encontrado.")
 
           replacement = """public void changeTimeSignature(TGSong song, TGMeasureHeader header,TGTimeSignature timeSignature,boolean toEnd){
                   header.getTimeSignature().copyFrom(timeSignature);
@@ -231,29 +368,22 @@ jobs:
               }"""
 
           source = source[:start] + replacement + source[end:]
-
           path.write_text(source, encoding="utf-8")
-
-          print("Correccion del cambio de compas aplicada.")
+          print("Corrección del cambio de compás aplicada.")
           PY
 
-      # GENERAR FUENTES
       - name: Generate TuxGuitar plugin sources
         working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
         run: gradle --no-daemon :apk:generateSources
 
-      # COMPILAR
       - name: Build MetalStudio APK
         working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
         run: gradle --no-daemon :apk:assembleDebug
 
-      # PREPARAR INSTALADOR
       - name: Prepare MetalStudio.apk
         run: |
           set -e
-
           APK_DIR="tuxguitar-source/android/build-scripts/tuxguitar-android/apk/build/outputs/apk/debug"
-
           APK=$(find "$APK_DIR" -maxdepth 1 -type f \
             -name "tuxguitar-android-2.1.1-debug.apk" | head -n 1)
 
@@ -264,10 +394,8 @@ jobs:
           fi
 
           cp "$APK" MetalStudio.apk
+          echo "MetalStudio.apk preparado."
 
-          echo "Instalador independiente preparado."
-
-      # SUBIR INSTALADOR
       - name: Upload MetalStudio
         uses: actions/upload-artifact@v4
         with:
