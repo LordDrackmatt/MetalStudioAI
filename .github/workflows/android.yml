@@ -1,3 +1,4 @@
+
 name: Build MetalStudio Android
 
 on:
@@ -378,133 +379,250 @@ jobs:
           print("Los once botones están conectados a los menús originales.")
           PY
 
-      # BOTONES ARCHIVO Y PISTAS EN LA BARRA SUPERIOR ORIGINAL
-      - name: Replace hamburger with Archivo and Pistas buttons
+      # BOTONES SUPERIORES ARCHIVO Y PISTAS
+      - name: Add independent File and Tracks buttons
         run: |
           set -e
           python3 - <<'PY'
           from pathlib import Path
 
           root = Path("tuxguitar-source/android/TuxGuitar-android")
-          fragment = root / "src/app/tuxguitar/android/fragment/impl/TGMainFragment.java"
-          source = fragment.read_text(encoding="utf-8")
+          java = root / "src/app/tuxguitar/android/fragment/impl/TGMainFragment.java"
 
-          imports = [
-              "import android.view.Gravity;",
-              "import android.view.ViewGroup;",
-              "import android.widget.LinearLayout;",
-              "import android.widget.TextView;",
-              "import android.util.TypedValue;",
-              "import android.graphics.Color;",
-              "import androidx.appcompat.app.ActionBar;",
-              "import app.tuxguitar.android.activity.TGActivity;"
-          ]
-          for imp in imports:
-              if imp not in source:
-                  source = source.replace("import android.view.View;", "import android.view.View;\n" + imp, 1)
+          source = r'''package app.tuxguitar.android.fragment.impl;
 
-          call = "this.createActionBar(true, false, R.string.app_name);"
-          if "this.configureArchivoPistas();" not in source:
-              if call not in source:
-                  raise SystemExit("ERROR: No se encontró createActionBar en TGMainFragment.")
-              source = source.replace(call, call + "\n\t\tthis.configureArchivoPistas();", 1)
+          import android.os.Bundle;
+          import android.view.Gravity;
+          import android.view.Menu;
+          import android.view.MenuInflater;
+          import android.view.MenuItem;
+          import android.view.View;
+          import android.view.ViewGroup;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.PopupMenu;
 
-          method = r'''
-          private int topButtonDp(TGActivity activity, int value) {
-              return (int) (value * activity.getResources().getDisplayMetrics().density + 0.5f);
-          }
+          import androidx.appcompat.app.ActionBar;
 
-          private TextView createArchivoPistasButton(TGActivity activity, String title, int tabId) {
-              TextView button = new TextView(activity);
-              button.setText(title);
-              button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-              button.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
-              button.setTextColor(Color.WHITE);
-              button.setGravity(Gravity.CENTER);
-              button.setPadding(topButtonDp(activity, 13), 0, topButtonDp(activity, 13), 0);
-              TypedValue background = new TypedValue();
-              if (activity.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, background, true)) {
-                  button.setBackgroundResource(background.resourceId);
+          import app.tuxguitar.android.R;
+          import app.tuxguitar.android.action.TGActionProcessorListener;
+          import app.tuxguitar.android.fragment.TGCachedFragment;
+          import app.tuxguitar.android.menu.controller.impl.fragment.TGMainMenu;
+          import app.tuxguitar.android.view.tablature.TGSongViewController;
+          import app.tuxguitar.document.TGDocumentContextAttributes;
+          import app.tuxguitar.document.TGDocumentManager;
+          import app.tuxguitar.editor.action.file.TGLoadTemplateAction;
+          import app.tuxguitar.android.action.impl.storage.TGOpenDocumentAction;
+          import app.tuxguitar.android.action.impl.storage.TGSaveDocumentAction;
+          import app.tuxguitar.android.action.impl.storage.TGSaveDocumentAsAction;
+          import app.tuxguitar.android.action.impl.track.TGGoToTrackAction;
+          import app.tuxguitar.song.models.TGSong;
+          import app.tuxguitar.song.models.TGTrack;
+
+          import java.util.Iterator;
+
+          public class TGMainFragment extends TGCachedFragment {
+
+              private Button fileButton;
+              private Button tracksButton;
+
+              public TGMainFragment() {
+                  super(R.layout.view_main);
               }
-              button.setOnClickListener(view -> activity.getDrawerManager().openDrawerTab(tabId));
-              return button;
-          }
 
-          private void configureArchivoPistas() {
-              if (!(getActivity() instanceof TGActivity)) return;
-              TGActivity activity = (TGActivity) getActivity();
-              ActionBar actionBar = activity.getSupportActionBar();
-              if (actionBar == null) return;
+              @Override
+              public void onPostCreate(Bundle savedInstanceState) {
+                  this.attachInstance();
+                  this.createActionBar(true, false, R.string.app_name);
+                  this.installFileAndTracksButtons();
+              }
 
-              LinearLayout navigation = new LinearLayout(activity);
-              navigation.setOrientation(LinearLayout.HORIZONTAL);
-              navigation.setGravity(Gravity.CENTER_VERTICAL);
+              @Override
+              public void onPostCreateOptionsMenu(Menu menu, MenuInflater menuInflater) {
+                  TGMainMenu.getInstance(this.findContext()).inflate(menu, menuInflater);
+              }
 
-              TextView archivo = createArchivoPistasButton(activity, "ARCHIVO", R.id.main_drawer_file_tab);
-              TextView pistas = createArchivoPistasButton(activity, "PISTAS", R.id.main_drawer_track_tab);
-              View separator = new View(activity);
-              separator.setBackgroundColor(0x55FFFFFF);
+              private int dp(float value) {
+                  return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
+              }
 
-              navigation.addView(archivo, new LinearLayout.LayoutParams(
-                  ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
-              navigation.addView(separator, new LinearLayout.LayoutParams(
-                  topButtonDp(activity, 1), topButtonDp(activity, 22)));
-              navigation.addView(pistas, new LinearLayout.LayoutParams(
-                  ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-              actionBar.setDisplayHomeAsUpEnabled(false);
-              actionBar.setDisplayShowHomeEnabled(false);
-              actionBar.setDisplayShowTitleEnabled(false);
-              actionBar.setDisplayShowCustomEnabled(true);
-              ActionBar.LayoutParams params = new ActionBar.LayoutParams(
-                  ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT,
-                  Gravity.START | Gravity.CENTER_VERTICAL);
-              actionBar.setCustomView(navigation, params);
-          }
-          '''
-          if "private void configureArchivoPistas()" not in source:
-              marker = "public void attachInstance()"
-              if marker not in source:
-                  raise SystemExit("ERROR: No se encontró el punto de inserción de TGMainFragment.")
-              source = source.replace(marker, method + "\n\t" + marker, 1)
-          fragment.write_text(source, encoding="utf-8")
-
-          drawer = root / "src/app/tuxguitar/android/drawer/TGDrawerManager.java"
-          source = drawer.read_text(encoding="utf-8")
-          imp = "import com.google.android.material.tabs.TabLayout;"
-          if imp not in source:
-              source = source.replace("import androidx.drawerlayout.widget.DrawerLayout;",
-                                      "import androidx.drawerlayout.widget.DrawerLayout;\n" + imp, 1)
-
-          method = r'''
-          public void openDrawerTab(int tabId) {
-              if (this.drawerView == null || this.drawerLayout == null) return;
-              View tabsView = this.drawerView.findViewById(R.id.main_drawer_tabHost);
-              if (tabsView instanceof TabLayout) {
-                  TabLayout tabs = (TabLayout) tabsView;
-                  for (int i = 0; i < tabs.getTabCount(); i++) {
-                      TabLayout.Tab tab = tabs.getTabAt(i);
-                      if (tab != null && tab.getTag() instanceof Integer
-                          && ((Integer) tab.getTag()).intValue() == tabId) {
-                          tab.select();
-                          break;
-                      }
+              private void installFileAndTracksButtons() {
+                  ActionBar actionBar = this.findActionBar().getActionBar();
+                  if (actionBar == null) {
+                      return;
                   }
+
+                  LinearLayout bar = new LinearLayout(getActivity());
+                  bar.setOrientation(LinearLayout.HORIZONTAL);
+                  bar.setGravity(Gravity.CENTER_VERTICAL);
+
+                  this.fileButton = createTopButton("ARCHIVO");
+                  this.tracksButton = createTopButton("PISTAS");
+
+                  bar.addView(this.fileButton);
+                  bar.addView(this.tracksButton);
+
+                  this.fileButton.setOnClickListener(view -> showFileMenu(view));
+                  this.tracksButton.setOnClickListener(view -> showTracksMenu(view));
+
+                  ActionBar.LayoutParams params = new ActionBar.LayoutParams(
+                      ViewGroup.LayoutParams.WRAP_CONTENT,
+                      ViewGroup.LayoutParams.MATCH_PARENT,
+                      Gravity.START | Gravity.CENTER_VERTICAL
+                  );
+
+                  actionBar.setDisplayHomeAsUpEnabled(false);
+                  actionBar.setDisplayShowTitleEnabled(false);
+                  actionBar.setDisplayShowCustomEnabled(true);
+                  actionBar.setCustomView(bar, params);
               }
-              this.drawerLayout.openDrawer(this.drawerView);
+
+              private Button createTopButton(String title) {
+                  Button button = new Button(getActivity());
+                  button.setText(title);
+                  button.setAllCaps(false);
+                  button.setTextSize(14);
+                  button.setMinHeight(0);
+                  button.setMinimumHeight(dp(40));
+                  button.setPadding(dp(10), 0, dp(10), 0);
+
+                  LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                      ViewGroup.LayoutParams.WRAP_CONTENT,
+                      ViewGroup.LayoutParams.MATCH_PARENT
+                  );
+                  params.setMargins(dp(2), dp(3), dp(2), dp(3));
+                  button.setLayoutParams(params);
+
+                  return button;
+              }
+
+              private void showFileMenu(View anchor) {
+                  PopupMenu popup = new PopupMenu(getActivity(), anchor);
+
+                  popup.getMenu().add(0, 1, 0, "Nuevo");
+                  popup.getMenu().add(0, 2, 1, "Abrir");
+                  popup.getMenu().add(0, 3, 2, "Guardar");
+                  popup.getMenu().add(0, 4, 3, "Guardar como");
+
+                  popup.setOnMenuItemClickListener(item -> {
+                      TGActionProcessorListener action = null;
+
+                      switch (item.getItemId()) {
+                          case 1:
+                              action = new TGActionProcessorListener(
+                                  findContext(), TGLoadTemplateAction.NAME
+                              );
+                              break;
+                          case 2:
+                              action = new TGActionProcessorListener(
+                                  findContext(), TGOpenDocumentAction.NAME
+                              );
+                              break;
+                          case 3:
+                              action = new TGActionProcessorListener(
+                                  findContext(), TGSaveDocumentAction.NAME
+                              );
+                              break;
+                          case 4:
+                              action = new TGActionProcessorListener(
+                                  findContext(), TGSaveDocumentAsAction.NAME
+                              );
+                              break;
+                      }
+
+                      if (action != null) {
+                          action.process();
+                      }
+                      return true;
+                  });
+
+                  popup.show();
+              }
+
+              private void showTracksMenu(View anchor) {
+                  PopupMenu popup = new PopupMenu(getActivity(), anchor);
+
+                  TGSong song = TGDocumentManager.getInstance(findContext()).getSong();
+
+                  if (song == null || song.countTracks() == 0) {
+                      popup.getMenu().add("No hay pistas");
+                      popup.show();
+                      return;
+                  }
+
+                  TGTrack selectedTrack =
+                      TGSongViewController.getInstance(findContext())
+                          .getCaret().getTrack();
+
+                  Iterator<TGTrack> tracks = song.getTracks();
+
+                  while (tracks.hasNext()) {
+                      TGTrack track = tracks.next();
+
+                      MenuItem item = popup.getMenu().add(
+                          0,
+                          track.getNumber(),
+                          track.getNumber(),
+                          track.getName()
+                      );
+
+                      item.setCheckable(true);
+                      item.setChecked(
+                          selectedTrack != null &&
+                          selectedTrack.getNumber() == track.getNumber()
+                      );
+
+                      TGActionProcessorListener action =
+                          new TGActionProcessorListener(
+                              findContext(), TGGoToTrackAction.NAME
+                          );
+
+                      action.setAttribute(
+                          TGDocumentContextAttributes.ATTRIBUTE_TRACK,
+                          track
+                      );
+
+                      item.setOnMenuItemClickListener(action);
+                  }
+
+                  popup.show();
+              }
+
+              public View findChildViewById(int id) {
+                  if (this.getView() != null) {
+                      return this.getView().findViewById(id);
+                  }
+                  return null;
+              }
+
+              public View getTopView() {
+                  return this.findChildViewById(R.id.main_top);
+              }
+
+              public View getBottomView() {
+                  return this.findChildViewById(R.id.main_bottom);
+              }
+
+              public View getLeftView() {
+                  return this.findChildViewById(R.id.main_left);
+              }
+
+              public View getRightView() {
+                  return this.findChildViewById(R.id.main_right);
+              }
+
+              public View getBodyView() {
+                  return this.findChildViewById(R.id.main_body);
+              }
+
+              public void attachInstance() {
+                  TGMainFragmentController.getInstance(this.findContext()).attachInstance(this);
+              }
           }
-
           '''
-          if "public void openDrawerTab(int tabId)" not in source:
-              marker = "public void onVisibilityChanged()"
-              if marker not in source:
-                  raise SystemExit("ERROR: No se encontró el punto de inserción de TGDrawerManager.")
-              source = source.replace(marker, method + marker, 1)
 
-          source = source.replace("this.drawerToggle.setDrawerIndicatorEnabled(available);",
-                                  "this.drawerToggle.setDrawerIndicatorEnabled(false);", 1)
-          drawer.write_text(source, encoding="utf-8")
-          print("Botones Archivo y Pistas añadidos; barra de comandos y menús originales conservados.")
+          java.write_text(source, encoding="utf-8")
+          print("Botones ARCHIVO y PISTAS instalados en la barra superior.")
           PY
 
       # CONSERVAR LA CORRECCION DEL CAMBIO DE COMPAS
