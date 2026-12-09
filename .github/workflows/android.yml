@@ -582,7 +582,7 @@ jobs:
               if marker not in text: raise SystemExit("No se encontró punto de inserción en TGSafActionHandler")
               handler.write_text(text.replace(marker, method + marker, 1), encoding="utf-8")
 
-          generated = Path("apk/build/generated/tuxguitar-android-apk-src/src/app/tuxguitar/io/metalstudio/audio")
+          generated = Path("../../TuxGuitar-android/src/app/tuxguitar/io/metalstudio/audio")
           generated.mkdir(parents=True, exist_ok=True)
           (generated / "MetalStudioDirectoryOutputStream.java").write_text(r"""package app.tuxguitar.io.metalstudio.audio;
 
@@ -622,7 +622,9 @@ jobs:
           }
           """, encoding="utf-8")
 
-          (generated / "TGSafDirectorySaveHandler.java").write_text(r"""package app.tuxguitar.android.storage.saf;
+          saf_generated = Path("../../TuxGuitar-android/src/app/tuxguitar/android/storage/saf")
+          saf_generated.mkdir(parents=True, exist_ok=True)
+          (saf_generated / "TGSafDirectorySaveHandler.java").write_text(r"""package app.tuxguitar.android.storage.saf;
 
           import android.app.Activity;
           import android.content.Intent;
