@@ -498,7 +498,7 @@ jobs:
         working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
         run: gradle --no-daemon :apk:generateSources
 
-      - name: Add real WAV and per-track ZIP export
+      - name: Add real WAV and per-track WAV export
         working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
         run: |
           set -euo pipefail
@@ -543,6 +543,112 @@ jobs:
               s = s.replace(marker, method + marker, 1)
               p.write_text(s, encoding="utf-8")
           PY
+
+          # Route the per-track export through Android's folder picker (SAF).
+          python3 - <<'PYSAF'
+          from pathlib import Path
+          root = Path("../../TuxGuitar-android/src/app/tuxguitar/android/storage/saf")
+          provider = root / "TGSafProvider.java"
+          text = provider.read_text(encoding="utf-8")
+          old = """	public void saveDocumentAs(TGFileFormat fileFormat) {
+          		Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);"""
+          new = """	public void saveDocumentAs(TGFileFormat fileFormat) {
+          		if ("WAV por pistas".equals(fileFormat.getName())) {
+          			Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+          			intent.putExtra(EXTRA_SHOW_ADVANCED, true);
+          			this.getActionHandler().callStartActivityForResult(intent, new TGSafDirectorySaveHandler(this, fileFormat));
+          			return;
+          		}
+          		Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);"""
+          if "TGSafDirectorySaveHandler" not in text:
+              if old not in text: raise SystemExit("No se encontró saveDocumentAs en TGSafProvider")
+              provider.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+          handler = root / "TGSafActionHandler.java"
+          text = handler.read_text(encoding="utf-8")
+          if "callWriteDirectory" not in text:
+              text = text.replace("import android.net.Uri;", "import android.net.Uri;\nimport app.tuxguitar.io.metalstudio.audio.MetalStudioDirectoryOutputStream;")
+              marker = "	public <T> void callChooserDialog("
+              method = """	public void callWriteDirectory(Uri treeUri, TGFileFormat fileFormat) {
+          		TGActionProcessor tgActionProcessor = this.createActionProcessor(TGWriteSongAction.NAME);
+          		TGActivity activity = TGActivityController.getInstance(this.context).getActivity();
+          		MetalStudioDirectoryOutputStream output = new MetalStudioDirectoryOutputStream(activity, treeUri);
+          		tgActionProcessor.setAttribute(TGWriteSongAction.ATTRIBUTE_OUTPUT_STREAM, output);
+          		tgActionProcessor.setAttribute(TGWriteSongAction.ATTRIBUTE_FORMAT, fileFormat);
+          		tgActionProcessor.process();
+          	}
+
+          """
+              if marker not in text: raise SystemExit("No se encontró punto de inserción en TGSafActionHandler")
+              handler.write_text(text.replace(marker, method + marker, 1), encoding="utf-8")
+
+          generated = Path("apk/build/generated/tuxguitar-android-apk-src/src/app/tuxguitar/io/metalstudio/audio")
+          generated.mkdir(parents=True, exist_ok=True)
+          (generated / "MetalStudioDirectoryOutputStream.java").write_text(r"""package app.tuxguitar.io.metalstudio.audio;
+
+          import android.app.Activity;
+          import android.net.Uri;
+          import android.provider.DocumentsContract;
+          import java.io.IOException;
+          import java.io.OutputStream;
+
+          public final class MetalStudioDirectoryOutputStream extends OutputStream {
+              private final Activity activity;
+              private final Uri parentDocument;
+
+              public MetalStudioDirectoryOutputStream(Activity activity, Uri treeUri) {
+                  this.activity = activity;
+                  this.parentDocument = DocumentsContract.buildDocumentUriUsingTree(
+                      treeUri, DocumentsContract.getTreeDocumentId(treeUri));
+              }
+
+              public OutputStream createFile(String name) throws IOException {
+                  try {
+                      Uri fileUri = DocumentsContract.createDocument(
+                          activity.getContentResolver(), parentDocument, "audio/wav", name);
+                      if (fileUri == null) throw new IOException("Android no pudo crear el archivo " + name);
+                      OutputStream stream = activity.getContentResolver().openOutputStream(fileUri, "w");
+                      if (stream == null) throw new IOException("No se pudo abrir el archivo " + name);
+                      return stream;
+                  } catch (Exception error) {
+                      if (error instanceof IOException) throw (IOException)error;
+                      throw new IOException("No se pudo crear " + name, error);
+                  }
+              }
+
+              public void write(int value) throws IOException {
+                  throw new IOException("Este flujo representa una carpeta, no un archivo WAV individual.");
+              }
+          }
+          """, encoding="utf-8")
+
+          (generated / "TGSafDirectorySaveHandler.java").write_text(r"""package app.tuxguitar.android.storage.saf;
+
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.net.Uri;
+          import app.tuxguitar.io.base.TGFileFormat;
+
+          public final class TGSafDirectorySaveHandler extends TGSafBaseHandler {
+              private final TGFileFormat fileFormat;
+              public TGSafDirectorySaveHandler(TGSafProvider provider, TGFileFormat fileFormat) {
+                  super(provider);
+                  this.fileFormat = fileFormat;
+              }
+              public void onActivityResult(int resultCode, Intent data) {
+                  super.onActivityResult(resultCode, data);
+                  if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
+                      Uri treeUri = data.getData();
+                      try {
+                          int flags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                          if (flags != 0) getProvider().getActivity().getContentResolver().takePersistableUriPermission(treeUri, flags);
+                      } catch (Throwable ignored) { }
+                      getProvider().getActionHandler().callWriteDirectory(treeUri, fileFormat);
+                  }
+              }
+          }
+          """, encoding="utf-8")
+          PYSAF
 
           cat > "$SRC/app/tuxguitar/io/metalstudio/audio/MetalStudioMidiSequence.java" <<'JAVA'
           package app.tuxguitar.io.metalstudio.audio;
@@ -650,9 +756,6 @@ jobs:
           import java.util.Comparator;
           import java.util.Iterator;
           import java.util.List;
-          import java.util.concurrent.atomic.AtomicReference;
-          import java.util.zip.ZipEntry;
-          import java.util.zip.ZipOutputStream;
           import javax.sound.midi.MetaMessage;
           import javax.sound.midi.MidiMessage;
           import javax.sound.midi.Patch;
@@ -676,7 +779,7 @@ jobs:
 
           public final class MetalStudioAudioSongWriter implements TGSongWriter {
               public static final TGFileFormat WAV_FORMAT = new TGFileFormat("WAV - canción completa", "audio/wav", new String[]{"wav"});
-              public static final TGFileFormat TRACKS_FORMAT = new TGFileFormat("WAV por pistas (ZIP)", "application/zip", new String[]{"zip"});
+              public static final TGFileFormat TRACKS_FORMAT = new TGFileFormat("WAV por pistas", "audio/wav", new String[]{"wav"});
               private static final AudioFormat AUDIO_FORMAT = new AudioFormat(44100.0f, 16, 2, true, false);
               private final TGContext context;
               private final boolean separateTracks;
@@ -696,16 +799,17 @@ jobs:
                           render(song, -1, handle.getOutputStream());
                           return;
                       }
-                      ZipOutputStream zip = new ZipOutputStream(handle.getOutputStream());
+                      MetalStudioDirectoryOutputStream directory = (MetalStudioDirectoryOutputStream)handle.getOutputStream();
                       for (int i = 0; i < song.countTracks(); i++) {
                           TGTrack track = song.getTrack(i);
-                          String name = safeName(track.getName());
-                          zip.putNextEntry(new ZipEntry(String.format(java.util.Locale.ROOT, "%02d - %s.wav", i + 1, name)));
-                          render(song, i, zip);
-                          zip.closeEntry();
+                          String name = String.format(java.util.Locale.ROOT, "%02d - %s.wav", i + 1, safeName(track.getName()));
+                          OutputStream file = directory.createFile(name);
+                          try {
+                              render(song, i, file);
+                          } finally {
+                              file.close();
+                          }
                       }
-                      zip.finish();
-                      zip.flush();
                   } catch (Throwable error) {
                       throw new TGFileFormatException(error);
                   }
@@ -755,50 +859,28 @@ jobs:
                   return elapsed;
               }
 
-              private void waitUntil(long deadlineNanos) throws InterruptedException {
-                  while (true) {
-                      long remaining = deadlineNanos - System.nanoTime();
-                      if (remaining <= 0) return;
-                      long millis = remaining / 1000000L;
-                      int nanos = (int)(remaining % 1000000L);
-                      Thread.sleep(millis, nanos);
-                  }
-              }
-
-              private Thread startMidiEvents(final MetalStudioMidiSequence sequence, final Receiver receiver,
-                                             final AtomicReference<Throwable> failure) {
-                  final List<MetalStudioMidiSequence.Event> events = collectEvents(sequence);
-                  Thread thread = new Thread(new Runnable() {
-                      public void run() {
-                          try {
-                              long startNanos = System.nanoTime();
-                              long elapsed = 0L;
-                              long previousTick = 0L;
-                              int tempo = 500000;
-                              int resolution = sequence.getResolution();
-                              int index = 0;
-                              while (index < events.size()) {
-                                  long tick = events.get(index).tick;
-                                  elapsed += ((tick - previousTick) * (long)tempo) / resolution;
-                                  waitUntil(startNanos + (elapsed * 1000L));
-                                  int end = index;
-                                  while (end < events.size() && events.get(end).tick == tick) end++;
-                                  for (int i = index; i < end; i++) {
-                                      MidiMessage message = events.get(i).message;
-                                      if (!(message instanceof MetaMessage)) receiver.send(message, -1L);
-                                  }
-                                  for (int i = index; i < end; i++) tempo = tempoFrom(events.get(i).message, tempo);
-                                  previousTick = tick;
-                                  index = end;
-                              }
-                          } catch (Throwable error) {
-                              failure.set(error);
+              private void scheduleMidiEvents(MetalStudioMidiSequence sequence, Receiver receiver) throws Exception {
+                  List<MetalStudioMidiSequence.Event> events = collectEvents(sequence);
+                  long elapsedMicros = 0L;
+                  long previousTick = 0L;
+                  int tempo = 500000;
+                  int resolution = sequence.getResolution();
+                  int index = 0;
+                  while (index < events.size()) {
+                      long tick = events.get(index).tick;
+                      elapsedMicros += ((tick - previousTick) * (long)tempo) / resolution;
+                      int end = index;
+                      while (end < events.size() && events.get(end).tick == tick) end++;
+                      for (int i = index; i < end; i++) {
+                          MidiMessage message = events.get(i).message;
+                          if (!(message instanceof MetaMessage)) {
+                              receiver.send(message, elapsedMicros);
                           }
                       }
-                  }, "MetalStudio-WAV-MIDI");
-                  thread.setDaemon(true);
-                  thread.start();
-                  return thread;
+                      for (int i = index; i < end; i++) tempo = tempoFrom(events.get(i).message, tempo);
+                      previousTick = tick;
+                      index = end;
+                  }
               }
 
               private void putIntLE(OutputStream out, long value) throws Exception {
@@ -872,15 +954,12 @@ jobs:
 
                       AudioSynthesizer synth = (AudioSynthesizer)synthManager.getSynth();
                       receiver = synth.getReceiver();
-                      AtomicReference<Throwable> midiFailure = new AtomicReference<Throwable>();
-                      Thread midiThread = startMidiEvents(handler, receiver, midiFailure);
                       List<MetalStudioMidiSequence.Event> events = collectEvents(handler);
                       long micros = sequenceDurationMicros(handler, events);
                       long frames = ((micros + 2000000L) * (long)AUDIO_FORMAT.getSampleRate()) / 1000000L;
+                      scheduleMidiEvents(handler, receiver);
                       AudioInputStream bounded = new AudioInputStream(audio, AUDIO_FORMAT, frames);
                       writeWav(bounded, frames, output);
-                      midiThread.join();
-                      if (midiFailure.get() != null) throw new IllegalStateException("Error al enviar eventos MIDI al sintetizador.", midiFailure.get());
                   } finally {
                       if (receiver != null) try { receiver.close(); } catch (Throwable ignored) { }
                       if (audio != null) try { audio.close(); } catch (Throwable ignored) { }
