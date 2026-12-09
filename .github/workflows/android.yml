@@ -532,39 +532,50 @@ jobs:
           cat > "$SRC/app/tuxguitar/io/metalstudio/audio/MetalStudioMidiSequence.java" <<'JAVA'
           package app.tuxguitar.io.metalstudio.audio;
 
+          import java.util.ArrayList;
+          import java.util.List;
           import javax.sound.midi.InvalidMidiDataException;
           import javax.sound.midi.MetaMessage;
-          import javax.sound.midi.Sequence;
+          import javax.sound.midi.MidiMessage;
           import javax.sound.midi.ShortMessage;
-          import javax.sound.midi.Track;
           import app.tuxguitar.player.base.MidiSequenceHandler;
           import app.tuxguitar.song.models.TGTimeSignature;
 
           final class MetalStudioMidiSequence extends MidiSequenceHandler {
-              private final Sequence sequence;
-              private final Track[] tracks;
-              private final int selectedTrack;
+              static final class Event {
+                  final long tick;
+                  final int track;
+                  final MidiMessage message;
+                  Event(long tick, int track, MidiMessage message) {
+                      this.tick = Math.max(0L, tick);
+                      this.track = track;
+                      this.message = message;
+                  }
+              }
 
-              MetalStudioMidiSequence(int trackCount, int resolution, int selectedTrack) throws InvalidMidiDataException {
+              private final List<Event> events = new ArrayList<Event>();
+              private final int selectedTrack;
+              private final int resolution;
+
+              MetalStudioMidiSequence(int trackCount, int resolution, int selectedTrack) {
                   super(trackCount);
                   this.selectedTrack = selectedTrack;
-                  this.sequence = new Sequence(Sequence.PPQ, resolution, trackCount);
-                  this.tracks = this.sequence.getTracks();
+                  this.resolution = Math.max(1, resolution);
               }
 
               private boolean acceptsTrack(int track) {
                   return this.selectedTrack < 0 || track == this.selectedTrack;
               }
 
-              Sequence getSequence() { return this.sequence; }
+              List<Event> getEvents() { return this.events; }
+              int getResolution() { return this.resolution; }
 
               private void addShort(int track, int command, int channel, int a, int b, long tick) {
                   if (!acceptsTrack(track)) return;
                   try {
                       ShortMessage message = new ShortMessage();
                       message.setMessage(command, channel & 15, a & 127, b & 127);
-                      this.tracks[Math.max(0, Math.min(track, this.tracks.length - 1))]
-                          .add(new javax.sound.midi.MidiEvent(message, Math.max(0L, tick)));
+                      this.events.add(new Event(tick, track, message));
                   } catch (InvalidMidiDataException e) {
                       throw new IllegalArgumentException(e);
                   }
@@ -574,8 +585,7 @@ jobs:
                   try {
                       MetaMessage message = new MetaMessage();
                       message.setMessage(type, data, data.length);
-                      this.tracks[Math.max(0, Math.min(track, this.tracks.length - 1))]
-                          .add(new javax.sound.midi.MidiEvent(message, Math.max(0L, tick)));
+                      this.events.add(new Event(tick, track, message));
                   } catch (InvalidMidiDataException e) {
                       throw new IllegalArgumentException(e);
                   }
@@ -599,8 +609,7 @@ jobs:
                   try {
                       ShortMessage message = new ShortMessage();
                       message.setMessage(ShortMessage.PROGRAM_CHANGE, channel & 15, instrument & 127, 0);
-                      this.tracks[Math.max(0, Math.min(track, this.tracks.length - 1))]
-                          .add(new javax.sound.midi.MidiEvent(message, Math.max(0L, tick)));
+                      this.events.add(new Event(tick, track, message));
                   } catch (InvalidMidiDataException e) { throw new IllegalArgumentException(e); }
               }
               public void addTempoInUSQ(long tick, int track, int usq) {
@@ -630,15 +639,11 @@ jobs:
           import java.util.zip.ZipEntry;
           import java.util.zip.ZipOutputStream;
           import javax.sound.midi.MetaMessage;
-          import javax.sound.midi.MidiEvent;
           import javax.sound.midi.MidiMessage;
           import javax.sound.midi.Patch;
           import javax.sound.midi.Receiver;
-          import javax.sound.midi.Sequence;
-          import javax.sound.midi.Track;
           import javax.sound.sampled.AudioFormat;
           import javax.sound.sampled.AudioInputStream;
-          import javax.sound.sampled.AudioSystem;
           import app.tuxguitar.android.midi.port.gervill.MidiSettings;
           import app.tuxguitar.android.midi.port.gervill.MidiSynthesizerManager;
           import media.sound.AudioSynthesizer;
@@ -696,15 +701,11 @@ jobs:
                   return name.length() == 0 ? "Pista" : name;
               }
 
-              private List<MidiEvent> collectEvents(Sequence sequence) {
-                  List<MidiEvent> events = new ArrayList<MidiEvent>();
-                  Track[] tracks = sequence.getTracks();
-                  for (Track track : tracks) {
-                      for (int i = 0; i < track.size(); i++) events.add(track.get(i));
-                  }
-                  Collections.sort(events, new Comparator<MidiEvent>() {
-                      public int compare(MidiEvent a, MidiEvent b) {
-                          return Long.compare(a.getTick(), b.getTick());
+              private List<MetalStudioMidiSequence.Event> collectEvents(MetalStudioMidiSequence sequence) {
+                  List<MetalStudioMidiSequence.Event> events = new ArrayList<MetalStudioMidiSequence.Event>(sequence.getEvents());
+                  Collections.sort(events, new Comparator<MetalStudioMidiSequence.Event>() {
+                      public int compare(MetalStudioMidiSequence.Event a, MetalStudioMidiSequence.Event b) {
+                          return a.tick < b.tick ? -1 : (a.tick == b.tick ? 0 : 1);
                       }
                   });
                   return events;
@@ -721,18 +722,18 @@ jobs:
                   return current;
               }
 
-              private long sequenceDurationMicros(Sequence sequence, List<MidiEvent> events) {
+              private long sequenceDurationMicros(MetalStudioMidiSequence sequence, List<MetalStudioMidiSequence.Event> events) {
                   long elapsed = 0L;
                   long previousTick = 0L;
                   int tempo = 500000;
-                  int resolution = Math.max(1, sequence.getResolution());
+                  int resolution = sequence.getResolution();
                   int index = 0;
                   while (index < events.size()) {
-                      long tick = events.get(index).getTick();
+                      long tick = events.get(index).tick;
                       elapsed += ((tick - previousTick) * (long)tempo) / resolution;
                       int end = index;
-                      while (end < events.size() && events.get(end).getTick() == tick) end++;
-                      for (int i = index; i < end; i++) tempo = tempoFrom(events.get(i).getMessage(), tempo);
+                      while (end < events.size() && events.get(end).tick == tick) end++;
+                      for (int i = index; i < end; i++) tempo = tempoFrom(events.get(i).message, tempo);
                       previousTick = tick;
                       index = end;
                   }
@@ -749,9 +750,9 @@ jobs:
                   }
               }
 
-              private Thread startMidiEvents(final Sequence sequence, final Receiver receiver,
+              private Thread startMidiEvents(final MetalStudioMidiSequence sequence, final Receiver receiver,
                                              final AtomicReference<Throwable> failure) {
-                  final List<MidiEvent> events = collectEvents(sequence);
+                  final List<MetalStudioMidiSequence.Event> events = collectEvents(sequence);
                   Thread thread = new Thread(new Runnable() {
                       public void run() {
                           try {
@@ -759,20 +760,19 @@ jobs:
                               long elapsed = 0L;
                               long previousTick = 0L;
                               int tempo = 500000;
-                              int resolution = Math.max(1, sequence.getResolution());
+                              int resolution = sequence.getResolution();
                               int index = 0;
                               while (index < events.size()) {
-                                  long tick = events.get(index).getTick();
+                                  long tick = events.get(index).tick;
                                   elapsed += ((tick - previousTick) * (long)tempo) / resolution;
                                   waitUntil(startNanos + (elapsed * 1000L));
                                   int end = index;
-                                  while (end < events.size() && events.get(end).getTick() == tick) end++;
+                                  while (end < events.size() && events.get(end).tick == tick) end++;
                                   for (int i = index; i < end; i++) {
-                                      MidiMessage message = events.get(i).getMessage();
-                                      if (message instanceof MetaMessage) continue;
-                                      receiver.send(message, -1L);
+                                      MidiMessage message = events.get(i).message;
+                                      if (!(message instanceof MetaMessage)) receiver.send(message, -1L);
                                   }
-                                  for (int i = index; i < end; i++) tempo = tempoFrom(events.get(i).getMessage(), tempo);
+                                  for (int i = index; i < end; i++) tempo = tempoFrom(events.get(i).message, tempo);
                                   previousTick = tick;
                                   index = end;
                               }
@@ -784,6 +784,41 @@ jobs:
                   thread.setDaemon(true);
                   thread.start();
                   return thread;
+              }
+
+              private void putIntLE(OutputStream out, long value) throws Exception {
+                  out.write((int)value & 255);
+                  out.write((int)(value >> 8) & 255);
+                  out.write((int)(value >> 16) & 255);
+                  out.write((int)(value >> 24) & 255);
+              }
+
+              private void writeWav(AudioInputStream audio, long frames, OutputStream output) throws Exception {
+                  long dataLength = frames * AUDIO_FORMAT.getFrameSize();
+                  if (dataLength > 0x7ffff000L) throw new IllegalStateException("La exportación WAV supera el límite de tamaño RIFF.");
+                  output.write(new byte[]{'R','I','F','F'});
+                  putIntLE(output, 36L + dataLength);
+                  output.write(new byte[]{'W','A','V','E','f','m','t',' '});
+                  putIntLE(output, 16);
+                  output.write(1); output.write(0);
+                  output.write(2); output.write(0);
+                  putIntLE(output, 44100);
+                  putIntLE(output, 44100L * AUDIO_FORMAT.getFrameSize());
+                  output.write(AUDIO_FORMAT.getFrameSize()); output.write(0);
+                  output.write(16); output.write(0);
+                  output.write(new byte[]{'d','a','t','a'});
+                  putIntLE(output, dataLength);
+                  byte[] buffer = new byte[16384];
+                  long remaining = dataLength;
+                  while (remaining > 0) {
+                      int wanted = (int)Math.min((long)buffer.length, remaining);
+                      int count = audio.read(buffer, 0, wanted);
+                      if (count < 0) throw new IllegalStateException("El sintetizador terminó antes de completar el WAV.");
+                      if (count == 0) continue;
+                      output.write(buffer, 0, count);
+                      remaining -= count;
+                  }
+                  output.flush();
               }
 
               private void render(TGSong song, int selectedTrack, OutputStream output) throws Exception {
@@ -807,7 +842,6 @@ jobs:
                       int flags = (MidiSequenceParser.DEFAULT_EXPORT_FLAGS | MidiSequenceParser.ADD_BANK_SELECT)
                           & ~MidiSequenceParser.ADD_FIRST_TICK_MOVE;
                       new MidiSequenceParser(song, new TGSongManager(), flags).parse(handler);
-                      Sequence sequence = handler.getSequence();
 
                       MidiSettings settings = new MidiSettings(context);
                       String resource = settings.getSoundBankCount() > 0 ? settings.getSoundBankResource(0) : "soundbank-lightweight";
@@ -824,14 +858,14 @@ jobs:
                       AudioSynthesizer synth = (AudioSynthesizer)synthManager.getSynth();
                       receiver = synth.getReceiver();
                       AtomicReference<Throwable> midiFailure = new AtomicReference<Throwable>();
-                      Thread midiThread = startMidiEvents(sequence, receiver, midiFailure);
-                      long micros = sequenceDurationMicros(sequence, collectEvents(sequence));
+                      Thread midiThread = startMidiEvents(handler, receiver, midiFailure);
+                      List<MetalStudioMidiSequence.Event> events = collectEvents(handler);
+                      long micros = sequenceDurationMicros(handler, events);
                       long frames = ((micros + 2000000L) * (long)AUDIO_FORMAT.getSampleRate()) / 1000000L;
                       AudioInputStream bounded = new AudioInputStream(audio, AUDIO_FORMAT, frames);
-                      int written = AudioSystem.write(bounded, javax.sound.sampled.AudioFileFormat.Type.WAVE, output);
+                      writeWav(bounded, frames, output);
                       midiThread.join();
                       if (midiFailure.get() != null) throw new IllegalStateException("Error al enviar eventos MIDI al sintetizador.", midiFailure.get());
-                      if (written <= 44) throw new IllegalStateException("El WAV generado está vacío.");
                   } finally {
                       if (receiver != null) try { receiver.close(); } catch (Throwable ignored) { }
                       if (audio != null) try { audio.close(); } catch (Throwable ignored) { }
