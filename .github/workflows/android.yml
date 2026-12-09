@@ -498,7 +498,6 @@ jobs:
         working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
         run: gradle --no-daemon :apk:generateSources
 
-
       - name: Add real WAV and per-track ZIP export
         working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
         run: |
@@ -506,6 +505,22 @@ jobs:
           SRC="apk/build/generated/tuxguitar-android-apk-src/src"
           SHARE="apk/build/generated/tuxguitar-android-apk-src/share/META-INF/services/app.tuxguitar.util.plugin.TGPlugin"
           mkdir -p "$SRC/app/tuxguitar/io/metalstudio/audio"
+
+          # Keep the custom plugins in the descriptor after Gradle regenerates it.
+          python3 - <<'PYREG'
+          from pathlib import Path
+          p = Path("apk/build.gradle")
+          s = p.read_text(encoding="utf-8")
+          original = 'file.text = files(fileNames).collect{it.getText()}.join(\"\\n\")'
+          replacement = '''file.text = files(fileNames).collect{it.getText()}.join(\"\\n\") + \"\\n\" +
+          \t\"app.tuxguitar.io.metalstudio.audio.MetalStudioWavPlugin\\n\" +
+          \t\"app.tuxguitar.io.metalstudio.audio.MetalStudioTracksPlugin\\n\"'''
+          if "app.tuxguitar.io.metalstudio.audio.MetalStudioWavPlugin" not in s:
+              if original not in s:
+                  raise SystemExit("No se encontró el registro de plugins en apk/build.gradle")
+              s = s.replace(original, replacement, 1)
+              p.write_text(s, encoding="utf-8")
+          PYREG
 
           # Add offline-stream support to the existing Android Gervill synthesizer.
           python3 - <<'PY'
@@ -887,7 +902,7 @@ jobs:
           import app.tuxguitar.util.TGContext;
           import app.tuxguitar.util.plugin.TGPluginException;
           public final class MetalStudioWavPlugin extends TGSongWriterPlugin {
-              public String getModuleId() { return "metalstudio-audio-export"; }
+              public String getModuleId() { return "metalstudio-wav-export"; }
               protected TGSongWriter createOutputStream(TGContext context) throws TGPluginException {
                   return new MetalStudioAudioSongWriter(context, false);
               }
@@ -901,18 +916,14 @@ jobs:
           import app.tuxguitar.util.TGContext;
           import app.tuxguitar.util.plugin.TGPluginException;
           public final class MetalStudioTracksPlugin extends TGSongWriterPlugin {
-              public String getModuleId() { return "metalstudio-audio-export"; }
+              public String getModuleId() { return "metalstudio-tracks-wav-export"; }
               protected TGSongWriter createOutputStream(TGContext context) throws TGPluginException {
                   return new MetalStudioAudioSongWriter(context, true);
               }
           }
           JAVA
 
-          mkdir -p "$(dirname "$SHARE")"
-          touch "$SHARE"
-          grep -qxF 'app.tuxguitar.io.metalstudio.audio.MetalStudioWavPlugin' "$SHARE" || echo 'app.tuxguitar.io.metalstudio.audio.MetalStudioWavPlugin' >> "$SHARE"
-          grep -qxF 'app.tuxguitar.io.metalstudio.audio.MetalStudioTracksPlugin' "$SHARE" || echo 'app.tuxguitar.io.metalstudio.audio.MetalStudioTracksPlugin' >> "$SHARE"
-          echo "Exportadores WAV registrados en Guardar como."
+          echo "Fuentes WAV preparadas; registro integrado en generateSources."
 
       - name: Build MetalStudio APK
         working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
