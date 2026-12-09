@@ -371,23 +371,31 @@ jobs:
           python3 - <<'PYCODE'
           from pathlib import Path
           import re
+
           root = Path("tuxguitar-source/android/TuxGuitar-android")
 
-          # Hide the internal tabs: the top-level buttons select the panel directly.
+          # Hide the original tab strip and let the two MetalStudio buttons
+          # control which original drawer page is visible.
           drawer_layout = root / "res/layout/view_main_drawer.xml"
           xml = drawer_layout.read_text(encoding="utf-8")
-          tab = re.search(r'<com\.google\.android\.material\.tabs\.TabLayout\b(?=[^>]*android:id="@\+id/main_drawer_tabHost")[^>]*>', xml, re.DOTALL)
+          tab = re.search(
+              r'<com\.google\.android\.material\.tabs\.TabLayout\b(?=[^>]*android:id="@\+id/main_drawer_tabHost")[^>]*>',
+              xml, re.DOTALL
+          )
           if not tab:
-              raise SystemExit("ERROR: no se encontró el selector de pestañas del panel")
+              raise SystemExit("ERROR: no se encontró main_drawer_tabHost")
           tag = tab.group(0)
           if 'android:visibility="gone"' not in tag:
               tag = tag[:-1] + ' android:visibility="gone">'
               xml = xml[:tab.start()] + tag + xml[tab.end():]
 
-          # The content area starts at the top because the tab selector is hidden.
-          content = re.search(r'<FrameLayout\b(?=[^>]*android:id="@\+id/main_drawer_tabContent")[^>]*>', xml, re.DOTALL)
+          # Fill the drawer vertically now that its tab strip is hidden.
+          content = re.search(
+              r'<FrameLayout\b(?=[^>]*android:id="@\+id/main_drawer_tabContent")[^>]*>',
+              xml, re.DOTALL
+          )
           if not content:
-              raise SystemExit("ERROR: no se encontró el contenedor de contenido del panel")
+              raise SystemExit("ERROR: no se encontró main_drawer_tabContent")
           content_tag = content.group(0)
           content_tag = re.sub(r'\s+android:layout_below="[^"]+"', '', content_tag)
           if 'android:layout_alignParentTop=' not in content_tag:
@@ -395,34 +403,55 @@ jobs:
           xml = xml[:content.start()] + content_tag + xml[content.end():]
           drawer_layout.write_text(xml, encoding="utf-8")
 
-          # Explicitly show only the requested content, regardless of tab callback state.
+          # Replace the complete Java method with brace matching. This avoids
+          # fragile whitespace-sensitive substitutions.
           java = root / "src/app/tuxguitar/android/menu/controller/impl/fragment/TGMainMenu.java"
           data = java.read_text(encoding="utf-8")
-          old = """              if (tabView instanceof com.google.android.material.tabs.TabLayout) {
-                  com.google.android.material.tabs.TabLayout tabs = (com.google.android.material.tabs.TabLayout) tabView;
-                  if (tabs.getTabAt(index) != null) tabs.getTabAt(index).select();
-              }
-              androidx.drawerlayout.widget.DrawerLayout drawer =
-          """
-          new = """              if (tabView instanceof com.google.android.material.tabs.TabLayout) {
-                  com.google.android.material.tabs.TabLayout tabs = (com.google.android.material.tabs.TabLayout) tabView;
-                  if (tabs.getTabAt(index) != null) tabs.getTabAt(index).select();
-              }
+          signature = "private void metalOpenDrawerTab(int index)"
+          method_start = data.find(signature)
+          if method_start < 0:
+              raise SystemExit("ERROR: no se encontró metalOpenDrawerTab(int index)")
+          brace = data.find("{", method_start)
+          if brace < 0:
+              raise SystemExit("ERROR: apertura del método no encontrada")
+          depth = 0
+          method_end = -1
+          for pos in range(brace, len(data)):
+              if data[pos] == "{":
+                  depth += 1
+              elif data[pos] == "}":
+                  depth -= 1
+                  if depth == 0:
+                      method_end = pos + 1
+                      break
+          if method_end < 0:
+              raise SystemExit("ERROR: cierre de metalOpenDrawerTab no encontrado")
+
+          replacement = '''private void metalOpenDrawerTab(int index) {
               if (index != 0 && index != 1) return;
+              TGActivity activity = getActivity();
+              View drawerView = activity.findViewById(R.id.left_drawer);
+              View rootView = activity.findViewById(R.id.root_layout);
+              if (drawerView == null || !(rootView instanceof androidx.drawerlayout.widget.DrawerLayout)) return;
+
               View filePanel = drawerView.findViewById(R.id.main_drawer_file_tab);
               View tracksPanel = drawerView.findViewById(R.id.main_drawer_track_tab);
               if (filePanel == null || tracksPanel == null) {
-                  throw new IllegalStateException("No se encontraron los paneles Archivo y Pistas.");
+                  throw new IllegalStateException("No se encontraron los paneles laterales Archivo y Pistas.");
               }
+
               filePanel.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
               tracksPanel.setVisibility(index == 1 ? View.VISIBLE : View.GONE);
+
               androidx.drawerlayout.widget.DrawerLayout drawer =
-          """
-          if old not in data:
-              raise SystemExit("ERROR: no se encontró el selector de paneles MetalStudio")
-          data = data.replace(old, new, 1)
+                  (androidx.drawerlayout.widget.DrawerLayout) rootView;
+              if (!drawer.isDrawerOpen(drawerView)) {
+                  drawer.openDrawer(drawerView);
+              }
+          }'''
+          data = data[:method_start] + replacement + data[method_end:]
           java.write_text(data, encoding="utf-8")
-          print("ARCHIVO y PISTAS ahora muestran exclusivamente su propio contenido.")
+          print("Paneles laterales independientes configurados correctamente.")
           PYCODE
 
       - name: Fix time signature changes
