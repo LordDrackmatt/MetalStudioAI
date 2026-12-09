@@ -2,8 +2,7 @@ name: Build MetalStudio Android
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -12,7 +11,6 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout MetalStudioAI
         uses: actions/checkout@v4
@@ -33,7 +31,7 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
-          packages: 'platform-tools'
+          packages: platform-tools
 
       - name: Install Android SDK 35
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
@@ -50,421 +48,322 @@ jobs:
           from pathlib import Path
           import re
           gradle = Path("tuxguitar-source/android/build-scripts/tuxguitar-android/apk/build.gradle")
-          source = gradle.read_text(encoding="utf-8")
-          source, count = re.subn(r'applicationId\s+["\']app\.tuxguitar\.android\.application["\']', 'applicationId "com.metalstudio.android"', source, count=1)
-          if count != 1:
-              raise SystemExit("ERROR: applicationId original no encontrado.")
-          gradle.write_text(source, encoding="utf-8")
+          data = gradle.read_text(encoding="utf-8")
+          data, n = re.subn(r'applicationId\s+["\']app\.tuxguitar\.android\.application["\']',
+                            'applicationId "com.metalstudio.android"', data, count=1)
+          if n != 1:
+              raise SystemExit("ERROR: applicationId original no encontrado")
+          gradle.write_text(data, encoding="utf-8")
           manifest = Path("tuxguitar-source/android/build-scripts/tuxguitar-android/apk/src/main/AndroidManifest.xml")
-          source = manifest.read_text(encoding="utf-8")
-          source, count = re.subn(r'app\.tuxguitar\.android\.assets\.demo-songs', 'com.metalstudio.android.assets.demo-songs', source)
-          if count != 1:
-              raise SystemExit("ERROR: autoridad del proveedor no encontrada.")
-          manifest.write_text(source, encoding="utf-8")
-          print("Identidad independiente configurada.")
+          data = manifest.read_text(encoding="utf-8")
+          data, n = re.subn(r'app\.tuxguitar\.android\.assets\.demo-songs',
+                            'com.metalstudio.android.assets.demo-songs', data)
+          if n != 1:
+              raise SystemExit("ERROR: autoridad del proveedor no encontrada")
+          manifest.write_text(data, encoding="utf-8")
           PY
 
       - name: Apply MetalStudio branding
         run: |
           set -e
-          ICON="branding/metalstudio-icon.png"
-          RES="tuxguitar-source/android/TuxGuitar-android/res"
-          if [ ! -f "$ICON" ]; then
-            echo "ERROR: No se encuentra $ICON"
-            exit 1
-          fi
+          test -f branding/metalstudio-icon.png || (echo "Falta branding/metalstudio-icon.png"; exit 1)
           python3 -m pip install --quiet Pillow
           python3 - <<'PY'
           from PIL import Image
           from pathlib import Path
           import re
-          icon = Path("branding/metalstudio-icon.png")
           res = Path("tuxguitar-source/android/TuxGuitar-android/res")
-          image = Image.open(icon).convert("RGBA")
+          image = Image.open("branding/metalstudio-icon.png").convert("RGBA")
           for folder, size in {"drawable-mdpi":48,"drawable-hdpi":72,"drawable-xhdpi":96,"drawable-xxhdpi":144}.items():
               target = res / folder
               target.mkdir(parents=True, exist_ok=True)
               image.resize((size,size), Image.Resampling.LANCZOS).save(target / "ic_launcher.png")
-          strings = res / "values" / "strings.xml"
-          content = strings.read_text(encoding="utf-8")
-          content, count = re.subn(r'(<string\s+name="app_name"\s*>).*?(</string>)', r'\1MetalStudio\2', content, count=1)
-          if count != 1:
-              raise SystemExit("ERROR: No se pudo cambiar el nombre.")
-          strings.write_text(content, encoding="utf-8")
-          print("Nombre e icono actualizados.")
+          strings = res / "values/strings.xml"
+          data = strings.read_text(encoding="utf-8")
+          data, n = re.subn(r'(<string\s+name="app_name"\s*>).*?(</string>)',
+                            r'\1MetalStudio\2', data, count=1)
+          if n != 1:
+              raise SystemExit("ERROR: no se pudo cambiar el nombre")
+          strings.write_text(data, encoding="utf-8")
           PY
 
-      - name: Apply dark MetalStudio visual theme
+      - name: Build three-row MetalStudio interface
         run: |
           set -e
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-          root = Path("tuxguitar-source/android/TuxGuitar-android/res")
-          colors = root / "values/colors.xml"
-          colors.write_text('''<?xml version="1.0" encoding="utf-8"?>
-          <resources>
-              <color name="darkestColor">#10151B</color>
-              <color name="darkColor">#171D24</color>
-              <color name="mediumColor">#202A34</color>
-              <color name="lightColor">#667684</color>
-              <color name="lightestColor">#F2F6F8</color>
-              <color name="metalstudioAccent">#35D0C2</color>
-              <color name="metalstudioSurface">#202A34</color>
-              <color name="metalstudioText">#F2F6F8</color>
-          </resources>
-          ''', encoding="utf-8")
-          styles = root / "values/styles.xml"
-          data = styles.read_text(encoding="utf-8")
-          data, count = re.subn(r'parent="Theme\.AppCompat\.Light\.DarkActionBar"', 'parent="Theme.AppCompat"', data, count=1)
-          if count != 1:
-              raise SystemExit("ERROR: No se encontró AppBaseTheme para aplicar el tema oscuro.")
-          styles.write_text(data, encoding="utf-8")
-          print("Paleta grafito y tema oscuro aplicados; estilos originales conservados.")
-          PY
-
-      - name: Create scrollable command bar with original menus
-        run: |
-          set -e
-          python3 - <<'PY'
+          python3 - <<'PYCODE'
           from pathlib import Path
           import re
           root = Path("tuxguitar-source/android/TuxGuitar-android")
+
+          # Two custom rows inside the main editor: quick actions and scrollable menus.
           layout = root / "res/layout/view_main.xml"
           xml = layout.read_text(encoding="utf-8")
-          if "main_command_bar" not in xml:
-              toolbar = '''    <HorizontalScrollView
-                  android:id="@+id/main_command_bar"
+          if "main_access_bar" not in xml:
+              access = '''    <LinearLayout
+                  android:id="@+id/main_access_bar"
                   android:layout_width="match_parent"
                   android:layout_height="50dp"
                   android:layout_below="@id/main_top"
+                  android:orientation="horizontal"
+                  android:gravity="center_vertical"
+                  android:paddingStart="6dp"
+                  android:paddingEnd="6dp"
+                  android:background="#111216" />
+          '''
+              commands = '''    <HorizontalScrollView
+                  android:id="@+id/main_command_bar"
+                  android:layout_width="match_parent"
+                  android:layout_height="46dp"
+                  android:layout_below="@id/main_access_bar"
                   android:fillViewport="false"
-                  android:background="#171D24"
                   android:scrollbars="none"
-                  android:overScrollMode="never">
+                  android:overScrollMode="never"
+                  android:background="#1A1B20">
                   <LinearLayout
                       android:id="@+id/main_command_bar_content"
                       android:layout_width="wrap_content"
                       android:layout_height="match_parent"
                       android:orientation="horizontal"
                       android:gravity="center_vertical"
-                      android:paddingStart="6dp"
-                      android:paddingEnd="6dp" />
+                      android:paddingStart="5dp"
+                      android:paddingEnd="5dp" />
               </HorizontalScrollView>
           '''
               anchor = re.search(r'<FrameLayout\b(?=[^>]*android:id="@\+id/main_bottom")[^>]*>', xml, re.DOTALL)
               if not anchor:
-                  raise SystemExit("ERROR: No se encontró main_bottom en view_main.xml.")
-              xml = xml[:anchor.start()] + toolbar + xml[anchor.start():]
+                  raise SystemExit("ERROR: no se encontró main_bottom en view_main.xml")
+              xml = xml[:anchor.start()] + access + commands + xml[anchor.start():]
           body = re.search(r'<FrameLayout\b(?=[^>]*android:id="@\+id/main_body")[^>]*>', xml, re.DOTALL)
           if not body:
-              raise SystemExit("ERROR: No se encontró main_body.")
+              raise SystemExit("ERROR: no se encontró main_body en view_main.xml")
           tag = body.group(0)
-          if 'android:layout_below="@id/main_command_bar"' not in tag:
-              if re.search(r'android:layout_below="[^"]+"', tag):
-                  tag = re.sub(r'android:layout_below="[^"]+"', 'android:layout_below="@id/main_command_bar"', tag, count=1)
-              else:
-                  tag = tag[:-1] + ' android:layout_below="@id/main_command_bar">'
-              xml = xml[:body.start()] + tag + xml[body.end():]
+          tag = re.sub(r'android:layout_below="[^"]+"', '', tag)
+          tag = tag[:-1] + ' android:layout_below="@id/main_command_bar">'
+          xml = xml[:body.start()] + tag + xml[body.end():]
           layout.write_text(xml, encoding="utf-8")
 
           java = root / "src/app/tuxguitar/android/menu/controller/impl/fragment/TGMainMenu.java"
-          source = java.read_text(encoding="utf-8")
-          for imp in ["import android.widget.Button;", "import android.widget.LinearLayout;", "import android.view.ViewGroup;", "import android.util.TypedValue;", "import app.tuxguitar.android.fragment.impl.TGMainFragment;"]:
-              if imp not in source:
-                  source = source.replace("import android.view.View;", "import android.view.View;\n" + imp, 1)
-          source = source.replace("this.updateTempoDisplay();", "this.updateTempoDisplay();\n\t\tthis.initializeCommandBar(menu);", 1)
-          method = r'''
-          private int commandBarDp(float value) {
+          data = java.read_text(encoding="utf-8")
+          imports = [
+              "android.graphics.Color", "android.graphics.drawable.GradientDrawable",
+              "android.view.Gravity", "android.view.ViewGroup", "android.util.TypedValue",
+              "android.widget.Button", "android.widget.HorizontalScrollView",
+              "android.widget.ImageButton", "android.widget.LinearLayout"
+          ]
+          for name in imports:
+              line = "import " + name + ";"
+              if line not in data:
+                  data = data.replace("import android.view.View;", "import android.view.View;\n" + line, 1)
+          if "private ImageButton metalStudioPlayButton;" not in data:
+              data = data.replace("private TextView tempoDisplayItem;",
+                                  "private TextView tempoDisplayItem;\n\tprivate ImageButton metalStudioPlayButton;", 1)
+
+          # Keep the original menu item listeners and tempo dialog, then build the visible rows.
+          if "this.initializeMetalStudioBars(menu);" not in data:
+              data = data.replace("this.updateTempoDisplay();", "this.updateTempoDisplay();\n\t\tthis.initializeMetalStudioBars(menu);", 1)
+          data = data.replace("public void updateTempoDisplay() {\n\t\tif (this.tempoDisplayItem == null) return;", "public void updateTempoDisplay() {\n\t\tif (this.metalStudioPlayButton != null) {\n\t\t\tString playIcon = MidiPlayer.getInstance(this.context).isRunning() ? \"ic_pause_circle_outline_white_24dp\" : \"ic_play_circle_outline_white_24dp\";\n\t\t\tint playIconId = getActivity().getResources().getIdentifier(playIcon, \"drawable\", getActivity().getPackageName());\n\t\t\tif (playIconId != 0) this.metalStudioPlayButton.setImageResource(playIconId);\n\t\t}\n\t\tif (this.tempoDisplayItem == null) return;", 1)
+
+          methods = r'''
+          private int metalDp(float value) {
               return (int)(value * getActivity().getResources().getDisplayMetrics().density + 0.5f);
           }
 
-          private android.graphics.drawable.GradientDrawable commandButtonBackground() {
-              android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-              bg.setColor(android.graphics.Color.rgb(32, 42, 52));
-              bg.setCornerRadius(commandBarDp(11));
-              bg.setStroke(commandBarDp(1), android.graphics.Color.rgb(59, 83, 94));
-              return bg;
+          private GradientDrawable metalBackground(int fill, int stroke) {
+              GradientDrawable shape = new GradientDrawable();
+              shape.setColor(fill);
+              shape.setCornerRadius(metalDp(10));
+              shape.setStroke(metalDp(1), stroke);
+              return shape;
           }
 
-          private void addPanelButton(LinearLayout bar, String title, final boolean filePanel) {
+          private Button metalTextButton(String title, LinearLayout parent) {
               Button button = new Button(getActivity());
               button.setText(title);
-              button.setAllCaps(false);
-              button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-              button.setTextColor(android.graphics.Color.rgb(53, 208, 194));
-              button.setBackground(commandButtonBackground());
+              button.setAllCaps(true);
+              button.setTextColor(Color.WHITE);
+              button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
               button.setMinHeight(0);
-              button.setMinimumHeight(commandBarDp(40));
-              button.setPadding(commandBarDp(14), 0, commandBarDp(14), 0);
-              LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
-              params.setMargins(commandBarDp(3), commandBarDp(4), commandBarDp(3), commandBarDp(4));
-              button.setLayoutParams(params);
-              button.setOnClickListener(v -> {
-                  TGMainFragment fragment = TGMainFragment.getAttachedInstance();
-                  if (fragment != null) {
-                      if (filePanel) fragment.openFileDrawer();
-                      else fragment.openTracksDrawer();
-                  }
-              });
-              bar.addView(button);
+              button.setMinimumHeight(metalDp(38));
+              button.setPadding(metalDp(12), 0, metalDp(12), 0);
+              button.setBackground(metalBackground(Color.rgb(31, 33, 39), Color.rgb(45, 190, 185)));
+              LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                  ViewGroup.LayoutParams.WRAP_CONTENT, metalDp(38));
+              lp.setMargins(metalDp(3), 0, metalDp(3), 0);
+              parent.addView(button, lp);
+              return button;
           }
 
-          private void addCommandButton(LinearLayout bar, Menu menu, int itemId, TGActionProcessorListener processor) {
+          private void metalOpenDrawerTab(int index) {
+              TGActivity activity = getActivity();
+              View drawerView = activity.findViewById(R.id.left_drawer);
+              View rootView = activity.findViewById(R.id.root_layout);
+              if (!(rootView instanceof androidx.drawerlayout.widget.DrawerLayout) || drawerView == null) return;
+              View tabView = drawerView.findViewById(R.id.main_drawer_tabHost);
+              if (tabView instanceof com.google.android.material.tabs.TabLayout) {
+                  com.google.android.material.tabs.TabLayout tabs = (com.google.android.material.tabs.TabLayout) tabView;
+                  if (tabs.getTabAt(index) != null) tabs.getTabAt(index).select();
+              }
+              androidx.drawerlayout.widget.DrawerLayout drawer =
+                  (androidx.drawerlayout.widget.DrawerLayout) rootView;
+              if (!drawer.isDrawerOpen(drawerView)) drawer.openDrawer(drawerView);
+          }
+
+          private void addMetalCommand(LinearLayout bar, Menu menu, int itemId, TGMenuController controller) {
               android.view.MenuItem item = menu.findItem(itemId);
-              if (item == null) throw new IllegalStateException("No existe el elemento de menú: " + itemId);
-              CharSequence title = item.getTitle();
+              if (item == null) throw new IllegalStateException("No se encontró el comando " + itemId);
+              String title = String.valueOf(item.getTitle());
               item.setVisible(false);
               Button button = new Button(getActivity());
-              button.setText(title);
+              button.setText(title + "  ▾");
               button.setAllCaps(false);
-              button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-              button.setTextColor(android.graphics.Color.rgb(235, 241, 245));
-              button.setBackground(commandButtonBackground());
+              button.setTextColor(Color.rgb(238, 240, 244));
+              button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
               button.setMinHeight(0);
-              button.setMinimumHeight(commandBarDp(40));
-              button.setPadding(commandBarDp(12), 0, commandBarDp(12), 0);
-              LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
-              params.setMargins(commandBarDp(3), commandBarDp(4), commandBarDp(3), commandBarDp(4));
-              button.setLayoutParams(params);
-              button.setOnClickListener(processor);
+              button.setMinimumHeight(metalDp(36));
+              button.setPadding(metalDp(11), 0, metalDp(11), 0);
+              button.setBackground(metalBackground(Color.rgb(34, 36, 43), Color.rgb(65, 75, 86)));
+              LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                  ViewGroup.LayoutParams.WRAP_CONTENT, metalDp(36));
+              lp.setMargins(metalDp(3), metalDp(4), metalDp(3), metalDp(4));
+              button.setLayoutParams(lp);
+              button.setOnClickListener(createContextMenuActionProcessor(controller));
               bar.addView(button);
           }
 
-          private void initializeCommandBar(Menu menu) {
-              View target = getActivity().findViewById(R.id.main_command_bar_content);
-              if (!(target instanceof LinearLayout)) throw new IllegalStateException("No se encontró la barra de comandos de MetalStudio.");
-              LinearLayout bar = (LinearLayout)target;
-              bar.removeAllViews();
-              addPanelButton(bar, "ARCHIVO", true);
-              addPanelButton(bar, "PISTAS", false);
-              addCommandButton(bar, menu, R.id.action_menu_edit, createContextMenuActionProcessor(new TGEditMenu(getActivity())));
-              addCommandButton(bar, menu, R.id.action_menu_view, createContextMenuActionProcessor(new TGViewMenu(getActivity())));
-              addCommandButton(bar, menu, R.id.action_menu_composition, createContextMenuActionProcessor(new TGCompositionMenu(getActivity())));
-              addCommandButton(bar, menu, R.id.action_menu_track, createContextMenuActionProcessor(new TGTrackMenu(getActivity())));
-              addCommandButton(bar, menu, R.id.action_menu_measure, createContextMenuActionProcessor(new TGMeasureMenu(getActivity())));
-              addCommandButton(bar, menu, R.id.action_menu_beat, createContextMenuActionProcessor(new TGBeatMenu(getActivity())));
-              addCommandButton(bar, menu, R.id.action_menu_duration, createContextMenuActionProcessor(new TGDurationMenu(getActivity())));
-              addCommandButton(bar, menu, R.id.action_menu_dynamic, createContextMenuActionProcessor(new TGVelocityMenu(getActivity())));
-              addCommandButton(bar, menu, R.id.action_menu_effects, createContextMenuActionProcessor(new TGEffectMenu(getActivity())));
-              addCommandButton(bar, menu, R.id.action_menu_transport, createContextMenuActionProcessor(new TGTransportMenu(getActivity())));
-              addCommandButton(bar, menu, R.id.action_menu_settings, createFragmentActionProcessor(new TGPreferencesFragmentController()));
+          private void initializeMetalStudioBars(Menu menu) {
+              TGActivity activity = getActivity();
+              activity.getActionBarController().setDisplayHomeAsUpEnabled(false);
+              activity.getActionBarController().setDisplayShowTitleEnabled(true);
+              activity.getActionBarController().setTitle("MetalStudio");
+
+              View accessView = activity.findViewById(R.id.main_access_bar);
+              View commandView = activity.findViewById(R.id.main_command_bar_content);
+              if (!(accessView instanceof LinearLayout) || !(commandView instanceof LinearLayout)) {
+                  throw new IllegalStateException("No se encontraron las dos barras de MetalStudio.");
+              }
+              LinearLayout access = (LinearLayout) accessView;
+              LinearLayout commands = (LinearLayout) commandView;
+              access.removeAllViews();
+              commands.removeAllViews();
+
+              menu.findItem(R.id.action_tab_keyboard_toggle).setVisible(false);
+              menu.findItem(R.id.action_transport_play).setVisible(false);
+              menu.findItem(R.id.action_tempo_display).setVisible(false);
+
+              Button archive = metalTextButton("ARCHIVO", access);
+              archive.setOnClickListener(new View.OnClickListener() {
+                  @Override public void onClick(View view) { metalOpenDrawerTab(0); }
+              });
+              Button tracks = metalTextButton("PISTAS", access);
+              tracks.setOnClickListener(new View.OnClickListener() {
+                  @Override public void onClick(View view) { metalOpenDrawerTab(1); }
+              });
+
+              ImageButton pencil = new ImageButton(activity);
+              pencil.setImageResource(R.drawable.ic_edit_white_24dp);
+              pencil.setContentDescription("Mostrar teclado de edición");
+              pencil.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+              pencil.setBackground(metalBackground(Color.rgb(31, 33, 39), Color.rgb(65, 75, 86)));
+              pencil.setOnClickListener(new View.OnClickListener() {
+                  @Override public void onClick(View view) { createActionProcessor(TGToggleTabKeyboardAction.NAME).process(); }
+              });
+              LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(metalDp(42), metalDp(38));
+              iconLp.setMargins(metalDp(3), 0, metalDp(3), 0);
+              access.addView(pencil, iconLp);
+
+              metalStudioPlayButton = new ImageButton(activity);
+              metalStudioPlayButton.setImageResource(R.drawable.ic_play_circle_outline_white_24dp);
+              metalStudioPlayButton.setContentDescription("Reproducir o detener");
+              metalStudioPlayButton.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+              metalStudioPlayButton.setBackground(metalBackground(Color.rgb(31, 33, 39), Color.rgb(65, 75, 86)));
+              metalStudioPlayButton.setOnClickListener(new View.OnClickListener() {
+                  @Override public void onClick(View view) { createActionProcessor(TGTransportPlayAction.NAME).process(); }
+              });
+              access.addView(metalStudioPlayButton, iconLp);
+
+              if (this.tempoDisplayItem != null) {
+                  ViewGroup oldParent = (ViewGroup) this.tempoDisplayItem.getParent();
+                  if (oldParent != null) oldParent.removeView(this.tempoDisplayItem);
+                  this.tempoDisplayItem.setTextColor(Color.WHITE);
+                  this.tempoDisplayItem.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                  this.tempoDisplayItem.setGravity(Gravity.CENTER);
+                  this.tempoDisplayItem.setPadding(metalDp(8), 0, metalDp(8), 0);
+                  this.tempoDisplayItem.setBackground(metalBackground(Color.rgb(31, 33, 39), Color.rgb(45, 190, 185)));
+                  access.addView(this.tempoDisplayItem, new LinearLayout.LayoutParams(
+                      ViewGroup.LayoutParams.WRAP_CONTENT, metalDp(38)));
+              }
+
+              addMetalCommand(commands, menu, R.id.action_menu_edit, new TGEditMenu(activity));
+              addMetalCommand(commands, menu, R.id.action_menu_view, new TGViewMenu(activity));
+              addMetalCommand(commands, menu, R.id.action_menu_composition, new TGCompositionMenu(activity));
+              addMetalCommand(commands, menu, R.id.action_menu_track, new TGTrackMenu(activity));
+              addMetalCommand(commands, menu, R.id.action_menu_measure, new TGMeasureMenu(activity));
+              addMetalCommand(commands, menu, R.id.action_menu_beat, new TGBeatMenu(activity));
+              addMetalCommand(commands, menu, R.id.action_menu_duration, new TGDurationMenu(activity));
+              addMetalCommand(commands, menu, R.id.action_menu_dynamic, new TGVelocityMenu(activity));
+              addMetalCommand(commands, menu, R.id.action_menu_effects, new TGEffectMenu(activity));
+              addMetalCommand(commands, menu, R.id.action_menu_transport, new TGTransportMenu(activity));
+              android.view.MenuItem settings = menu.findItem(R.id.action_menu_settings);
+              if (settings == null) throw new IllegalStateException("No se encontró Ajustes");
+              settings.setVisible(false);
+              Button settingsButton = new Button(activity);
+              settingsButton.setText(String.valueOf(settings.getTitle()) + "  ▾");
+              settingsButton.setAllCaps(false);
+              settingsButton.setTextColor(Color.rgb(238, 240, 244));
+              settingsButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+              settingsButton.setMinHeight(0);
+              settingsButton.setMinimumHeight(metalDp(36));
+              settingsButton.setPadding(metalDp(11), 0, metalDp(11), 0);
+              settingsButton.setBackground(metalBackground(Color.rgb(34, 36, 43), Color.rgb(65, 75, 86)));
+              LinearLayout.LayoutParams settingsLp = new LinearLayout.LayoutParams(
+                  ViewGroup.LayoutParams.WRAP_CONTENT, metalDp(36));
+              settingsLp.setMargins(metalDp(3), metalDp(4), metalDp(3), metalDp(4));
+              settingsButton.setLayoutParams(settingsLp);
+              settingsButton.setOnClickListener(createFragmentActionProcessor(new TGPreferencesFragmentController()));
+              commands.addView(settingsButton);
+              this.updateTempoDisplay();
           }
           '''
-          if "private void initializeCommandBar(Menu menu)" not in source:
-              marker = "public void updateTempoDisplay()"
-              if marker not in source: raise SystemExit("ERROR: No se encontró el punto de inserción Java.")
-              source = source.replace(marker, method + "\n\t" + marker, 1)
-          java.write_text(source, encoding="utf-8")
-          print("ARCHIVO, PISTAS y los once menús originales añadidos a la barra.")
-          PY
+          if "private void initializeMetalStudioBars(Menu menu)" not in data:
+              marker = "\tpublic void updateTempoDisplay()"
+              if marker not in data:
+                  raise SystemExit("ERROR: no se encontró el punto para insertar las barras en TGMainMenu.java")
+              data = data.replace(marker, methods + "\n" + marker, 1)
+          java.write_text(data, encoding="utf-8")
 
-      - name: Add sliding File and Tracks side panels
-        run: |
-          set -e
-          python3 - <<'PY'
-          from pathlib import Path
-          root = Path("tuxguitar-source/android/TuxGuitar-android")
-          java = root / "src/app/tuxguitar/android/fragment/impl/TGMainFragment.java"
-          source = r'''package app.tuxguitar.android.fragment.impl;
+          # Keep the app title in the ActionBar and completely remove the drawer hamburger.
+          drawer = root / "src/app/tuxguitar/android/drawer/TGDrawerManager.java"
+          source = drawer.read_text(encoding="utf-8")
+          source = source.replace("this.drawerToggle.setDrawerIndicatorEnabled(available);",
+                                  "this.drawerToggle.setDrawerIndicatorEnabled(false);", 1)
+          drawer.write_text(source, encoding="utf-8")
 
-          import android.os.Bundle;
-          import android.graphics.Color;
-          import android.graphics.Typeface;
-          import android.graphics.drawable.GradientDrawable;
-          import android.view.Gravity;
-          import android.view.Menu;
-          import android.view.MenuInflater;
-          import android.view.View;
-          import android.view.ViewGroup;
-          import android.widget.FrameLayout;
-          import android.widget.LinearLayout;
-          import android.widget.ScrollView;
-          import android.widget.TextView;
-
-          import app.tuxguitar.android.R;
-          import app.tuxguitar.android.action.TGActionProcessorListener;
-          import app.tuxguitar.android.fragment.TGCachedFragment;
-          import app.tuxguitar.android.menu.controller.impl.fragment.TGMainMenu;
-          import app.tuxguitar.android.view.tablature.TGSongViewController;
-          import app.tuxguitar.document.TGDocumentContextAttributes;
-          import app.tuxguitar.document.TGDocumentManager;
-          import app.tuxguitar.editor.action.file.TGLoadTemplateAction;
-          import app.tuxguitar.android.action.impl.storage.TGOpenDocumentAction;
-          import app.tuxguitar.android.action.impl.storage.TGSaveDocumentAction;
-          import app.tuxguitar.android.action.impl.storage.TGSaveDocumentAsAction;
-          import app.tuxguitar.android.action.impl.track.TGGoToTrackAction;
-          import app.tuxguitar.song.models.TGSong;
-          import app.tuxguitar.song.models.TGTrack;
-          import java.util.Iterator;
-
-          public class TGMainFragment extends TGCachedFragment {
-              private static TGMainFragment attachedInstance;
-              private FrameLayout drawerLayer;
-              private View drawerBackdrop;
-              private LinearLayout drawerPanel;
-              private LinearLayout drawerItems;
-              private int drawerWidth;
-
-              public TGMainFragment() { super(R.layout.view_main); }
-
-              @Override
-              public void onPostCreate(Bundle savedInstanceState) {
-                  this.attachInstance();
-                  this.createActionBar(true, false, R.string.app_name);
-                  this.installDrawerLayer();
-              }
-
-              @Override
-              public void onPostCreateOptionsMenu(Menu menu, MenuInflater menuInflater) {
-                  TGMainMenu.getInstance(this.findContext()).inflate(menu, menuInflater);
-              }
-
-              public static TGMainFragment getAttachedInstance() { return attachedInstance; }
-
-              private int dp(float value) {
-                  return (int)(value * getResources().getDisplayMetrics().density + 0.5f);
-              }
-
-              private GradientDrawable rounded(int color, int stroke) {
-                  GradientDrawable bg = new GradientDrawable();
-                  bg.setColor(color);
-                  bg.setCornerRadius(dp(12));
-                  if (stroke != 0) bg.setStroke(dp(1), stroke);
-                  return bg;
-              }
-
-              private TextView text(String value, int size, int color, boolean bold) {
-                  TextView view = new TextView(getActivity());
-                  view.setText(value);
-                  view.setTextSize(size);
-                  view.setTextColor(color);
-                  if (bold) view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-                  return view;
-              }
-
-              private void installDrawerLayer() {
-                  View content = getView();
-                  if (!(content instanceof ViewGroup) || drawerLayer != null) return;
-                  drawerWidth = dp(300);
-                  drawerLayer = new FrameLayout(getActivity());
-                  drawerLayer.setVisibility(View.GONE);
-                  drawerBackdrop = new View(getActivity());
-                  drawerBackdrop.setBackgroundColor(Color.BLACK);
-                  drawerBackdrop.setAlpha(0f);
-                  drawerBackdrop.setOnClickListener(v -> closeDrawer());
-                  drawerLayer.addView(drawerBackdrop, new FrameLayout.LayoutParams(-1, -1));
-
-                  drawerPanel = new LinearLayout(getActivity());
-                  drawerPanel.setOrientation(LinearLayout.VERTICAL);
-                  drawerPanel.setBackgroundColor(Color.rgb(20, 27, 34));
-                  drawerPanel.setElevation(dp(12));
-                  FrameLayout.LayoutParams panelParams = new FrameLayout.LayoutParams(drawerWidth, -1, Gravity.LEFT | Gravity.TOP);
-                  drawerLayer.addView(drawerPanel, panelParams);
-                  drawerPanel.setTranslationX(-drawerWidth);
-                  ((ViewGroup)content).addView(drawerLayer, new ViewGroup.LayoutParams(-1, -1));
-              }
-
-              private void openDrawer(String heading) {
-                  installDrawerLayer();
-                  if (drawerLayer == null) return;
-                  drawerPanel.removeAllViews();
-                  LinearLayout header = new LinearLayout(getActivity());
-                  header.setOrientation(LinearLayout.VERTICAL);
-                  header.setPadding(dp(20), dp(22), dp(16), dp(18));
-                  header.setBackgroundColor(Color.rgb(23, 31, 40));
-                  TextView title = text("MetalStudio", 13, Color.rgb(53, 208, 194), true);
-                  TextView subtitle = text(heading, 21, Color.WHITE, true);
-                  LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1, -2);
-                  header.addView(title, titleParams);
-                  LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(-1, -2);
-                  subParams.topMargin = dp(5);
-                  header.addView(subtitle, subParams);
-                  drawerPanel.addView(header, new LinearLayout.LayoutParams(-1, -2));
-
-                  ScrollView scroll = new ScrollView(getActivity());
-                  drawerItems = new LinearLayout(getActivity());
-                  drawerItems.setOrientation(LinearLayout.VERTICAL);
-                  drawerItems.setPadding(dp(12), dp(12), dp(12), dp(20));
-                  scroll.addView(drawerItems, new ScrollView.LayoutParams(-1, -2));
-                  drawerPanel.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
-
-                  drawerLayer.setVisibility(View.VISIBLE);
-                  drawerPanel.setTranslationX(-drawerWidth);
-                  drawerBackdrop.setAlpha(0f);
-                  drawerBackdrop.animate().alpha(0.58f).setDuration(190).start();
-                  drawerPanel.animate().translationX(0).setDuration(230).start();
-              }
-
-              private void closeDrawer() {
-                  if (drawerLayer == null || drawerLayer.getVisibility() != View.VISIBLE) return;
-                  drawerPanel.animate().translationX(-drawerWidth).setDuration(190).withEndAction(() -> drawerLayer.setVisibility(View.GONE)).start();
-                  drawerBackdrop.animate().alpha(0f).setDuration(170).start();
-              }
-
-              private void addDrawerItem(String label, Runnable action) {
-                  TextView item = text(label, 16, Color.rgb(238, 243, 247), false);
-                  item.setGravity(Gravity.CENTER_VERTICAL);
-                  item.setPadding(dp(16), 0, dp(12), 0);
-                  item.setMinHeight(dp(52));
-                  item.setBackground(rounded(Color.rgb(31, 41, 51), Color.rgb(49, 67, 78)));
-                  LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-                  params.bottomMargin = dp(8);
-                  drawerItems.addView(item, params);
-                  item.setOnClickListener(v -> { closeDrawer(); action.run(); });
-              }
-
-              public void openFileDrawer() {
-                  openDrawer("Archivo");
-                  addDrawerItem("Nuevo", () -> runAction(TGLoadTemplateAction.NAME));
-                  addDrawerItem("Abrir", () -> runAction(TGOpenDocumentAction.NAME));
-                  addDrawerItem("Guardar", () -> runAction(TGSaveDocumentAction.NAME));
-                  addDrawerItem("Guardar como", () -> runAction(TGSaveDocumentAsAction.NAME));
-              }
-
-              private void runAction(String name) {
-                  new TGActionProcessorListener(findContext(), name).process();
-              }
-
-              public void openTracksDrawer() {
-                  openDrawer("Pistas");
-                  TGSong song = TGDocumentManager.getInstance(findContext()).getSong();
-                  if (song == null || song.countTracks() == 0) {
-                      addDrawerItem("No hay pistas", () -> closeDrawer());
-                      return;
-                  }
-                  TGTrack selected = TGSongViewController.getInstance(findContext()).getCaret().getTrack();
-                  Iterator<TGTrack> tracks = song.getTracks();
-                  while (tracks.hasNext()) {
-                      TGTrack track = tracks.next();
-                      boolean isSelected = selected != null && selected.getNumber() == track.getNumber();
-                      String label = (isSelected ? "✓   " : "      ") + track.getName();
-                      addDrawerItem(label, () -> {
-                          TGActionProcessorListener action = new TGActionProcessorListener(findContext(), TGGoToTrackAction.NAME);
-                          action.setAttribute(TGDocumentContextAttributes.ATTRIBUTE_TRACK, track);
-                          action.process();
-                      });
-                  }
-              }
-
-              public View findChildViewById(int id) {
-                  if (getView() != null) return getView().findViewById(id);
-                  return null;
-              }
-              public View getTopView() { return findChildViewById(R.id.main_top); }
-              public View getBottomView() { return findChildViewById(R.id.main_bottom); }
-              public View getLeftView() { return findChildViewById(R.id.main_left); }
-              public View getRightView() { return findChildViewById(R.id.main_right); }
-              public View getBodyView() { return findChildViewById(R.id.main_body); }
-              public void attachInstance() {
-                  attachedInstance = this;
-                  TGMainFragmentController.getInstance(findContext()).attachInstance(this);
-              }
-          }
-          '''
-          java.write_text(source, encoding="utf-8")
-          print("Paneles laterales deslizantes instalados; ARCHIVO y PISTAS conservan sus acciones.")
-          PY
+          # Graphite / gunmetal palette with turquoise accents.
+          colors = root / "res/values/colors.xml"
+          colors.write_text('''<?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="darkestColor">#0B0C0F</color>
+              <color name="darkColor">#15171C</color>
+              <color name="mediumColor">#252932</color>
+              <color name="lightColor">#B8BEC8</color>
+              <color name="lightestColor">#FFFFFF</color>
+              <color name="metalPrimary">#17191F</color>
+              <color name="metalPrimaryDark">#0B0C0F</color>
+              <color name="metalAccent">#2DBEB9</color>
+          </resources>
+          ''', encoding="utf-8")
+          styles = root / "res/values/styles.xml"
+          style = styles.read_text(encoding="utf-8")
+          anchor = '<style name="TGTheme" parent="AppBaseTheme">'
+          if anchor in style and 'name="colorPrimary"' not in style:
+              style = style.replace(anchor, anchor + '''
+                  <item name="colorPrimary">@color/metalPrimary</item>
+                  <item name="colorPrimaryDark">@color/metalPrimaryDark</item>
+                  <item name="colorAccent">@color/metalAccent</item>
+                  <item name="android:colorAccent">@color/metalAccent</item>''', 1)
+          styles.write_text(style, encoding="utf-8")
+          print("Interfaz de tres barras creada: título, accesos rápidos y menús horizontales.")
+          PYCODE
 
       - name: Fix time signature changes
         run: |
@@ -475,19 +374,22 @@ jobs:
           source = path.read_text(encoding="utf-8")
           signature = "public void changeTimeSignature(TGSong song, TGMeasureHeader header,TGTimeSignature timeSignature,boolean toEnd)"
           start = source.find(signature)
-          if start < 0: raise SystemExit("ERROR: No se encontró changeTimeSignature().")
+          if start < 0:
+              raise SystemExit("ERROR: no se encontró changeTimeSignature()")
           brace = source.find("{", start)
           depth = 0
           end = -1
           for i in range(brace, len(source)):
-              if source[i] == "{": depth += 1
+              if source[i] == "{":
+                  depth += 1
               elif source[i] == "}":
                   depth -= 1
                   if depth == 0:
                       end = i + 1
                       break
-          if end < 0: raise SystemExit("ERROR: Final del método no encontrado.")
-          replacement = """public void changeTimeSignature(TGSong song, TGMeasureHeader header,TGTimeSignature timeSignature,boolean toEnd){
+          if end < 0:
+              raise SystemExit("ERROR: final del método no encontrado")
+          replacement = '''public void changeTimeSignature(TGSong song, TGMeasureHeader header,TGTimeSignature timeSignature,boolean toEnd){
                   header.getTimeSignature().copyFrom(timeSignature);
                   autoCompleteSilences(song, header);
                   if(toEnd){
@@ -498,10 +400,9 @@ jobs:
                           nextHeader.getTimeSignature().copyFrom(timeSignature);
                       }
                   }
-              }"""
+              }'''
           source = source[:start] + replacement + source[end:]
           path.write_text(source, encoding="utf-8")
-          print("Corrección del cambio de compás aplicada.")
           PY
 
       - name: Generate TuxGuitar plugin sources
@@ -518,12 +419,11 @@ jobs:
           APK_DIR="tuxguitar-source/android/build-scripts/tuxguitar-android/apk/build/outputs/apk/debug"
           APK=$(find "$APK_DIR" -maxdepth 1 -type f -name "tuxguitar-android-2.1.1-debug.apk" | head -n 1)
           if [ -z "$APK" ]; then
-            echo "ERROR: No se encuentra el APK."
+            echo "ERROR: no se encuentra el APK"
             find "$APK_DIR" -type f
             exit 1
           fi
           cp "$APK" MetalStudio.apk
-          echo "MetalStudio.apk preparado."
 
       - name: Upload MetalStudio
         uses: actions/upload-artifact@v4
