@@ -498,6 +498,388 @@ jobs:
         working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
         run: gradle --no-daemon :apk:generateSources
 
+
+      - name: Add real WAV and per-track ZIP export
+        working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
+        run: |
+          set -euo pipefail
+          SRC="apk/build/generated/tuxguitar-android-apk-src/src"
+          SHARE="apk/build/generated/tuxguitar-android-apk-src/share/META-INF/services/app.tuxguitar.util.plugin.TGPlugin"
+          mkdir -p "$SRC/app/tuxguitar/io/metalstudio/audio"
+
+          # Add offline-stream support to the existing Android Gervill synthesizer.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("../../TuxGuitar-android-gervill/src/app/tuxguitar/android/midi/port/gervill/MidiSynthesizerManager.java")
+          s = p.read_text(encoding="utf-8")
+          if "openOfflineStream(AudioFormat format)" not in s:
+              s = s.replace("import java.io.InputStream;", "import java.io.InputStream;\nimport javax.sound.sampled.AudioFormat;\nimport javax.sound.sampled.AudioInputStream;\nimport javax.sound.midi.MidiUnavailableException;")
+              marker = "\tpublic void open() {"
+              method = '''\tpublic AudioInputStream openOfflineStream(AudioFormat format) throws MidiUnavailableException {
+          \t\tAudioInputStream stream = this.synth.openStream(format, null);
+          \t\tthis.channels = this.synth.getChannels();
+          \t\tthis.synthesizerLoaded = this.synth.isOpen();
+          \t\treturn stream;
+          \t}
+          
+          '''
+              if marker not in s:
+                  raise SystemExit("No se encontró el punto de inserción de Gervill")
+              s = s.replace(marker, method + marker, 1)
+              p.write_text(s, encoding="utf-8")
+          PY
+
+          cat > "$SRC/app/tuxguitar/io/metalstudio/audio/MetalStudioMidiSequence.java" <<'JAVA'
+          package app.tuxguitar.io.metalstudio.audio;
+
+          import javax.sound.midi.InvalidMidiDataException;
+          import javax.sound.midi.MetaMessage;
+          import javax.sound.midi.Sequence;
+          import javax.sound.midi.ShortMessage;
+          import javax.sound.midi.Track;
+          import app.tuxguitar.player.base.MidiSequenceHandler;
+          import app.tuxguitar.song.models.TGTimeSignature;
+
+          final class MetalStudioMidiSequence extends MidiSequenceHandler {
+              private final Sequence sequence;
+              private final Track[] tracks;
+              private final int selectedTrack;
+
+              MetalStudioMidiSequence(int trackCount, int resolution, int selectedTrack) throws InvalidMidiDataException {
+                  super(trackCount);
+                  this.selectedTrack = selectedTrack;
+                  this.sequence = new Sequence(Sequence.PPQ, resolution, trackCount);
+                  this.tracks = this.sequence.getTracks();
+              }
+
+              private boolean acceptsTrack(int track) {
+                  return this.selectedTrack < 0 || track == this.selectedTrack;
+              }
+
+              Sequence getSequence() { return this.sequence; }
+
+              private void addShort(int track, int command, int channel, int a, int b, long tick) {
+                  if (!acceptsTrack(track)) return;
+                  try {
+                      ShortMessage message = new ShortMessage();
+                      message.setMessage(command, channel & 15, a & 127, b & 127);
+                      this.tracks[Math.max(0, Math.min(track, this.tracks.length - 1))]
+                          .add(new javax.sound.midi.MidiEvent(message, Math.max(0L, tick)));
+                  } catch (InvalidMidiDataException e) {
+                      throw new IllegalArgumentException(e);
+                  }
+              }
+
+              private void addMeta(int track, int type, byte[] data, long tick) {
+                  try {
+                      MetaMessage message = new MetaMessage();
+                      message.setMessage(type, data, data.length);
+                      this.tracks[Math.max(0, Math.min(track, this.tracks.length - 1))]
+                          .add(new javax.sound.midi.MidiEvent(message, Math.max(0L, tick)));
+                  } catch (InvalidMidiDataException e) {
+                      throw new IllegalArgumentException(e);
+                  }
+              }
+
+              public void addNoteOn(long tick, int track, int channel, int note, int velocity, int voice, boolean bendMode) {
+                  addShort(track, ShortMessage.NOTE_ON, channel, note, velocity, tick);
+              }
+              public void addNoteOff(long tick, int track, int channel, int note, int velocity, int voice, boolean bendMode) {
+                  addShort(track, ShortMessage.NOTE_OFF, channel, note, velocity, tick);
+              }
+              public void addPitchBend(long tick, int track, int channel, int value, int voice, boolean bendMode) {
+                  int bend = Math.max(0, Math.min(16383, 8192 + ((value - 64) * 128)));
+                  addShort(track, ShortMessage.PITCH_BEND, channel, bend & 127, (bend >> 7) & 127, tick);
+              }
+              public void addControlChange(long tick, int track, int channel, int controller, int value) {
+                  addShort(track, ShortMessage.CONTROL_CHANGE, channel, controller, value, tick);
+              }
+              public void addProgramChange(long tick, int track, int channel, int instrument) {
+                  if (!acceptsTrack(track)) return;
+                  try {
+                      ShortMessage message = new ShortMessage();
+                      message.setMessage(ShortMessage.PROGRAM_CHANGE, channel & 15, instrument & 127, 0);
+                      this.tracks[Math.max(0, Math.min(track, this.tracks.length - 1))]
+                          .add(new javax.sound.midi.MidiEvent(message, Math.max(0L, tick)));
+                  } catch (InvalidMidiDataException e) { throw new IllegalArgumentException(e); }
+              }
+              public void addTempoInUSQ(long tick, int track, int usq) {
+                  int value = Math.max(1, usq);
+                  addMeta(0, 0x51, new byte[]{(byte)(value >> 16), (byte)(value >> 8), (byte)value}, tick);
+              }
+              public void addTrackName(long tick, int track, String name) {
+                  if (!acceptsTrack(track)) return;
+                  byte[] data = (name == null ? "Pista" : name).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                  addMeta(track, 0x03, data, tick);
+              }
+              public void addTimeSignature(long tick, int track, TGTimeSignature signature) { }
+              public void notifyFinish() { }
+          }
+          JAVA
+
+          cat > "$SRC/app/tuxguitar/io/metalstudio/audio/MetalStudioAudioSongWriter.java" <<'JAVA'
+          package app.tuxguitar.io.metalstudio.audio;
+
+          import java.io.OutputStream;
+          import java.util.ArrayList;
+          import java.util.Collections;
+          import java.util.Comparator;
+          import java.util.Iterator;
+          import java.util.List;
+          import java.util.concurrent.atomic.AtomicReference;
+          import java.util.zip.ZipEntry;
+          import java.util.zip.ZipOutputStream;
+          import javax.sound.midi.MetaMessage;
+          import javax.sound.midi.MidiEvent;
+          import javax.sound.midi.MidiMessage;
+          import javax.sound.midi.Patch;
+          import javax.sound.midi.Receiver;
+          import javax.sound.midi.Sequence;
+          import javax.sound.midi.Track;
+          import javax.sound.sampled.AudioFormat;
+          import javax.sound.sampled.AudioInputStream;
+          import javax.sound.sampled.AudioSystem;
+          import app.tuxguitar.android.midi.port.gervill.MidiSettings;
+          import app.tuxguitar.android.midi.port.gervill.MidiSynthesizerManager;
+          import media.sound.AudioSynthesizer;
+          import app.tuxguitar.io.base.TGFileFormat;
+          import app.tuxguitar.io.base.TGFileFormatException;
+          import app.tuxguitar.io.base.TGSongWriter;
+          import app.tuxguitar.io.base.TGSongWriterHandle;
+          import app.tuxguitar.player.base.MidiSequenceParser;
+          import app.tuxguitar.song.managers.TGSongManager;
+          import app.tuxguitar.song.models.TGChannel;
+          import app.tuxguitar.song.models.TGTrack;
+          import app.tuxguitar.song.models.TGSong;
+          import app.tuxguitar.song.models.TGDuration;
+          import app.tuxguitar.util.TGContext;
+
+          public final class MetalStudioAudioSongWriter implements TGSongWriter {
+              public static final TGFileFormat WAV_FORMAT = new TGFileFormat("WAV - canción completa", "audio/wav", new String[]{"wav"});
+              public static final TGFileFormat TRACKS_FORMAT = new TGFileFormat("WAV por pistas (ZIP)", "application/zip", new String[]{"zip"});
+              private static final AudioFormat AUDIO_FORMAT = new AudioFormat(44100.0f, 16, 2, true, false);
+              private final TGContext context;
+              private final boolean separateTracks;
+
+              MetalStudioAudioSongWriter(TGContext context, boolean separateTracks) {
+                  this.context = context;
+                  this.separateTracks = separateTracks;
+              }
+
+              public TGFileFormat getFileFormat() { return separateTracks ? TRACKS_FORMAT : WAV_FORMAT; }
+
+              public void write(TGSongWriterHandle handle) throws TGFileFormatException {
+                  try {
+                      TGSong song = handle.getSong();
+                      if (song == null || song.countTracks() == 0) throw new IllegalStateException("La canción no contiene pistas.");
+                      if (!separateTracks) {
+                          render(song, -1, handle.getOutputStream());
+                          return;
+                      }
+                      ZipOutputStream zip = new ZipOutputStream(handle.getOutputStream());
+                      for (int i = 0; i < song.countTracks(); i++) {
+                          TGTrack track = song.getTrack(i);
+                          String name = safeName(track.getName());
+                          zip.putNextEntry(new ZipEntry(String.format(java.util.Locale.ROOT, "%02d - %s.wav", i + 1, name)));
+                          render(song, i, zip);
+                          zip.closeEntry();
+                      }
+                      zip.finish();
+                      zip.flush();
+                  } catch (Throwable error) {
+                      throw new TGFileFormatException(error);
+                  }
+              }
+
+              private String safeName(String value) {
+                  String name = value == null ? "Pista" : value.replaceAll("[\\\\/:*?\"<>|]", "_").trim();
+                  return name.length() == 0 ? "Pista" : name;
+              }
+
+              private List<MidiEvent> collectEvents(Sequence sequence) {
+                  List<MidiEvent> events = new ArrayList<MidiEvent>();
+                  Track[] tracks = sequence.getTracks();
+                  for (Track track : tracks) {
+                      for (int i = 0; i < track.size(); i++) events.add(track.get(i));
+                  }
+                  Collections.sort(events, new Comparator<MidiEvent>() {
+                      public int compare(MidiEvent a, MidiEvent b) {
+                          return Long.compare(a.getTick(), b.getTick());
+                      }
+                  });
+                  return events;
+              }
+
+              private int tempoFrom(MidiMessage message, int current) {
+                  if (message instanceof MetaMessage && ((MetaMessage)message).getType() == 0x51) {
+                      byte[] data = ((MetaMessage)message).getData();
+                      if (data.length >= 3) {
+                          int tempo = ((data[0] & 255) << 16) | ((data[1] & 255) << 8) | (data[2] & 255);
+                          return tempo > 0 ? tempo : current;
+                      }
+                  }
+                  return current;
+              }
+
+              private long sequenceDurationMicros(Sequence sequence, List<MidiEvent> events) {
+                  long elapsed = 0L;
+                  long previousTick = 0L;
+                  int tempo = 500000;
+                  int resolution = Math.max(1, sequence.getResolution());
+                  int index = 0;
+                  while (index < events.size()) {
+                      long tick = events.get(index).getTick();
+                      elapsed += ((tick - previousTick) * (long)tempo) / resolution;
+                      int end = index;
+                      while (end < events.size() && events.get(end).getTick() == tick) end++;
+                      for (int i = index; i < end; i++) tempo = tempoFrom(events.get(i).getMessage(), tempo);
+                      previousTick = tick;
+                      index = end;
+                  }
+                  return elapsed;
+              }
+
+              private void waitUntil(long deadlineNanos) throws InterruptedException {
+                  while (true) {
+                      long remaining = deadlineNanos - System.nanoTime();
+                      if (remaining <= 0) return;
+                      long millis = remaining / 1000000L;
+                      int nanos = (int)(remaining % 1000000L);
+                      Thread.sleep(millis, nanos);
+                  }
+              }
+
+              private Thread startMidiEvents(final Sequence sequence, final Receiver receiver,
+                                             final AtomicReference<Throwable> failure) {
+                  final List<MidiEvent> events = collectEvents(sequence);
+                  Thread thread = new Thread(new Runnable() {
+                      public void run() {
+                          try {
+                              long startNanos = System.nanoTime();
+                              long elapsed = 0L;
+                              long previousTick = 0L;
+                              int tempo = 500000;
+                              int resolution = Math.max(1, sequence.getResolution());
+                              int index = 0;
+                              while (index < events.size()) {
+                                  long tick = events.get(index).getTick();
+                                  elapsed += ((tick - previousTick) * (long)tempo) / resolution;
+                                  waitUntil(startNanos + (elapsed * 1000L));
+                                  int end = index;
+                                  while (end < events.size() && events.get(end).getTick() == tick) end++;
+                                  for (int i = index; i < end; i++) {
+                                      MidiMessage message = events.get(i).getMessage();
+                                      if (message instanceof MetaMessage) continue;
+                                      receiver.send(message, -1L);
+                                  }
+                                  for (int i = index; i < end; i++) tempo = tempoFrom(events.get(i).getMessage(), tempo);
+                                  previousTick = tick;
+                                  index = end;
+                              }
+                          } catch (Throwable error) {
+                              failure.set(error);
+                          }
+                      }
+                  }, "MetalStudio-WAV-MIDI");
+                  thread.setDaemon(true);
+                  thread.start();
+                  return thread;
+              }
+
+              private void render(TGSong song, int selectedTrack, OutputStream output) throws Exception {
+                  boolean[] oldMute = new boolean[song.countTracks()];
+                  boolean[] oldSolo = new boolean[song.countTracks()];
+                  for (int i = 0; i < song.countTracks(); i++) {
+                      TGTrack track = song.getTrack(i);
+                      oldMute[i] = track.isMute();
+                      oldSolo[i] = track.isSolo();
+                      if (selectedTrack >= 0) {
+                          track.setSolo(false);
+                          track.setMute(i != selectedTrack);
+                      }
+                  }
+
+                  MidiSynthesizerManager synthManager = null;
+                  AudioInputStream audio = null;
+                  Receiver receiver = null;
+                  try {
+                      MetalStudioMidiSequence handler = new MetalStudioMidiSequence(song.countTracks() + 1, (int)TGDuration.QUARTER_TIME, selectedTrack < 0 ? -1 : selectedTrack + 1);
+                      int flags = (MidiSequenceParser.DEFAULT_EXPORT_FLAGS | MidiSequenceParser.ADD_BANK_SELECT)
+                          & ~MidiSequenceParser.ADD_FIRST_TICK_MOVE;
+                      new MidiSequenceParser(song, new TGSongManager(), flags).parse(handler);
+                      Sequence sequence = handler.getSequence();
+
+                      MidiSettings settings = new MidiSettings(context);
+                      String resource = settings.getSoundBankCount() > 0 ? settings.getSoundBankResource(0) : "soundbank-lightweight";
+                      if (resource == null || resource.length() == 0) resource = "soundbank-lightweight";
+                      synthManager = new MidiSynthesizerManager(context, resource);
+                      audio = synthManager.openOfflineStream(AUDIO_FORMAT);
+
+                      Iterator<TGChannel> channels = song.getChannels();
+                      while (channels.hasNext()) {
+                          TGChannel channel = channels.next();
+                          synthManager.loadInstrument(new Patch(channel.getBank(), channel.getProgram()));
+                      }
+
+                      AudioSynthesizer synth = (AudioSynthesizer)synthManager.getSynth();
+                      receiver = synth.getReceiver();
+                      AtomicReference<Throwable> midiFailure = new AtomicReference<Throwable>();
+                      Thread midiThread = startMidiEvents(sequence, receiver, midiFailure);
+                      long micros = sequenceDurationMicros(sequence, collectEvents(sequence));
+                      long frames = ((micros + 2000000L) * (long)AUDIO_FORMAT.getSampleRate()) / 1000000L;
+                      AudioInputStream bounded = new AudioInputStream(audio, AUDIO_FORMAT, frames);
+                      int written = AudioSystem.write(bounded, javax.sound.sampled.AudioFileFormat.Type.WAVE, output);
+                      midiThread.join();
+                      if (midiFailure.get() != null) throw new IllegalStateException("Error al enviar eventos MIDI al sintetizador.", midiFailure.get());
+                      if (written <= 44) throw new IllegalStateException("El WAV generado está vacío.");
+                  } finally {
+                      if (receiver != null) try { receiver.close(); } catch (Throwable ignored) { }
+                      if (audio != null) try { audio.close(); } catch (Throwable ignored) { }
+                      if (synthManager != null) try { synthManager.close(); } catch (Throwable ignored) { }
+                      for (int i = 0; i < song.countTracks(); i++) {
+                          song.getTrack(i).setMute(oldMute[i]);
+                          song.getTrack(i).setSolo(oldSolo[i]);
+                      }
+                  }
+              }
+          }
+
+          JAVA
+
+          cat > "$SRC/app/tuxguitar/io/metalstudio/audio/MetalStudioWavPlugin.java" <<'JAVA'
+          package app.tuxguitar.io.metalstudio.audio;
+          import app.tuxguitar.io.base.TGSongWriter;
+          import app.tuxguitar.io.plugin.TGSongWriterPlugin;
+          import app.tuxguitar.util.TGContext;
+          import app.tuxguitar.util.plugin.TGPluginException;
+          public final class MetalStudioWavPlugin extends TGSongWriterPlugin {
+              public String getModuleId() { return "metalstudio-audio-export"; }
+              protected TGSongWriter createOutputStream(TGContext context) throws TGPluginException {
+                  return new MetalStudioAudioSongWriter(context, false);
+              }
+          }
+          JAVA
+
+          cat > "$SRC/app/tuxguitar/io/metalstudio/audio/MetalStudioTracksPlugin.java" <<'JAVA'
+          package app.tuxguitar.io.metalstudio.audio;
+          import app.tuxguitar.io.base.TGSongWriter;
+          import app.tuxguitar.io.plugin.TGSongWriterPlugin;
+          import app.tuxguitar.util.TGContext;
+          import app.tuxguitar.util.plugin.TGPluginException;
+          public final class MetalStudioTracksPlugin extends TGSongWriterPlugin {
+              public String getModuleId() { return "metalstudio-audio-export"; }
+              protected TGSongWriter createOutputStream(TGContext context) throws TGPluginException {
+                  return new MetalStudioAudioSongWriter(context, true);
+              }
+          }
+          JAVA
+
+          mkdir -p "$(dirname "$SHARE")"
+          touch "$SHARE"
+          grep -qxF 'app.tuxguitar.io.metalstudio.audio.MetalStudioWavPlugin' "$SHARE" || echo 'app.tuxguitar.io.metalstudio.audio.MetalStudioWavPlugin' >> "$SHARE"
+          grep -qxF 'app.tuxguitar.io.metalstudio.audio.MetalStudioTracksPlugin' "$SHARE" || echo 'app.tuxguitar.io.metalstudio.audio.MetalStudioTracksPlugin' >> "$SHARE"
+          echo "Exportadores WAV registrados en Guardar como."
+
       - name: Build MetalStudio APK
         working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
         run: gradle --no-daemon :apk:assembleDebug
