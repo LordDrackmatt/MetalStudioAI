@@ -365,6 +365,66 @@ jobs:
           print("Interfaz de tres barras creada: título, accesos rápidos y menús horizontales.")
           PYCODE
 
+      - name: Separate Archivo and Pistas panels
+        run: |
+          set -e
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          import re
+          root = Path("tuxguitar-source/android/TuxGuitar-android")
+
+          # Hide the internal tabs: the top-level buttons select the panel directly.
+          drawer_layout = root / "res/layout/view_main_drawer.xml"
+          xml = drawer_layout.read_text(encoding="utf-8")
+          tab = re.search(r'<com\.google\.android\.material\.tabs\.TabLayout\b(?=[^>]*android:id="@\+id/main_drawer_tabHost")[^>]*>', xml, re.DOTALL)
+          if not tab:
+              raise SystemExit("ERROR: no se encontró el selector de pestañas del panel")
+          tag = tab.group(0)
+          if 'android:visibility="gone"' not in tag:
+              tag = tag[:-1] + ' android:visibility="gone">'
+              xml = xml[:tab.start()] + tag + xml[tab.end():]
+
+          # The content area starts at the top because the tab selector is hidden.
+          content = re.search(r'<FrameLayout\b(?=[^>]*android:id="@\+id/main_drawer_tabContent")[^>]*>', xml, re.DOTALL)
+          if not content:
+              raise SystemExit("ERROR: no se encontró el contenedor de contenido del panel")
+          content_tag = content.group(0)
+          content_tag = re.sub(r'\s+android:layout_below="[^"]+"', '', content_tag)
+          if 'android:layout_alignParentTop=' not in content_tag:
+              content_tag = content_tag[:-1] + ' android:layout_alignParentTop="true">'
+          xml = xml[:content.start()] + content_tag + xml[content.end():]
+          drawer_layout.write_text(xml, encoding="utf-8")
+
+          # Explicitly show only the requested content, regardless of tab callback state.
+          java = root / "src/app/tuxguitar/android/menu/controller/impl/fragment/TGMainMenu.java"
+          data = java.read_text(encoding="utf-8")
+          old = """              if (tabView instanceof com.google.android.material.tabs.TabLayout) {
+                  com.google.android.material.tabs.TabLayout tabs = (com.google.android.material.tabs.TabLayout) tabView;
+                  if (tabs.getTabAt(index) != null) tabs.getTabAt(index).select();
+              }
+              androidx.drawerlayout.widget.DrawerLayout drawer =
+          """
+          new = """              if (tabView instanceof com.google.android.material.tabs.TabLayout) {
+                  com.google.android.material.tabs.TabLayout tabs = (com.google.android.material.tabs.TabLayout) tabView;
+                  if (tabs.getTabAt(index) != null) tabs.getTabAt(index).select();
+              }
+              if (index != 0 && index != 1) return;
+              View filePanel = drawerView.findViewById(R.id.main_drawer_file_tab);
+              View tracksPanel = drawerView.findViewById(R.id.main_drawer_track_tab);
+              if (filePanel == null || tracksPanel == null) {
+                  throw new IllegalStateException("No se encontraron los paneles Archivo y Pistas.");
+              }
+              filePanel.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
+              tracksPanel.setVisibility(index == 1 ? View.VISIBLE : View.GONE);
+              androidx.drawerlayout.widget.DrawerLayout drawer =
+          """
+          if old not in data:
+              raise SystemExit("ERROR: no se encontró el selector de paneles MetalStudio")
+          data = data.replace(old, new, 1)
+          java.write_text(data, encoding="utf-8")
+          print("ARCHIVO y PISTAS ahora muestran exclusivamente su propio contenido.")
+          PYCODE
+
       - name: Fix time signature changes
         run: |
           set -e
