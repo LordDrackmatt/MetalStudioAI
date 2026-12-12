@@ -604,6 +604,50 @@ jobs:
               p.write_text(s, encoding="utf-8")
           PY
 
+          # Permit loading an imported SF2 file by its private-storage path.
+          python3 - <<'PYSF2'
+          from pathlib import Path
+          p = Path("../../TuxGuitar-android-gervill/src/app/tuxguitar/android/midi/port/gervill/MidiSynthesizerManager.java")
+          s = p.read_text(encoding="utf-8")
+          if "loadSoundbankResource(Patch patch)" not in s:
+              if "import java.io.File;" not in s:
+                  s = s.replace("import java.io.InputStream;", "import java.io.InputStream;\nimport java.io.File;")
+              start = s.find("\tpublic Instrument findInstrument(Patch patch) {")
+              end = s.find("\n\tpublic void loadInstrument(Patch patch)", start)
+              if start < 0 or end < 0:
+                  raise SystemExit("No se encontró findInstrument() de Gervill")
+              replacement = '''\tprivate Soundbank loadSoundbankResource(Patch patch) {
+          \t\ttry {
+          \t\t\tFile file = new File(this.resource);
+          \t\t\tif (file.isFile() && file.canRead()) return MidiSystem.getSoundbank(file);
+          \t\t\tString name = this.resource + "/instrument-" + patch.getBank() + "-" + patch.getProgram() + ".sf2";
+          \t\t\tInputStream input = TGResourceManager.getInstance(this.context).getResourceAsStream(name);
+          \t\t\tif (input == null) return null;
+          \t\t\ttry { return MidiSystem.getSoundbank(input); } finally { input.close(); }
+          \t\t} catch (Throwable error) { error.printStackTrace(); return null; }
+          \t}
+          \tpublic Instrument findInstrument(Patch patch) {
+          \t\tInstrument instrument = null;
+          \t\ttry {
+          \t\t\tPatch selected = patch;
+          \t\t\tSoundbank bank = this.loadSoundbankResource(selected);
+          \t\t\tif (bank != null) instrument = bank.getInstrument(this.toModelPatch(selected));
+          \t\t\tif (instrument == null && !(new File(this.resource)).isFile()) {
+          \t\t\t\tselected = this.toDefaultPatch(patch);
+          \t\t\t\tif (selected.getBank() != patch.getBank() || selected.getProgram() != patch.getProgram()) {
+          \t\t\t\t\tbank = this.loadSoundbankResource(selected);
+          \t\t\t\t\tif (bank != null) instrument = bank.getInstrument(this.toModelPatch(selected));
+          \t\t\t\t}
+          \t\t\t}
+          \t\t\tif (instrument != null) this.setInstrumentPatch(instrument, patch);
+          \t\t} catch (Throwable error) { error.printStackTrace(); }
+          \t\treturn instrument;
+          \t}
+          '''
+              s = s[:start] + replacement + s[end:]
+              p.write_text(s, encoding="utf-8")
+          PYSF2
+
           # Route the per-track export through Android's folder picker (SAF).
           python3 - <<'PYSAF'
           from pathlib import Path
