@@ -1186,11 +1186,11 @@ jobs:
           if old not in data:
               raise SystemExit("ERROR: constructor de MidiSynthesizerManager no coincide")
           data = data.replace(old, new, 1)
-          needle = '''\tpublic Instrument findInstrument(Patch patch) {\n\t\tInstrument instrument = null;\n\t\ttry {\n\t\t\tPatch resourcePatch = patch;'''
-          repl = '''\tpublic Instrument findInstrument(Patch patch) {\n\t\tInstrument instrument = null;\n\t\ttry {\n\t\t\tif (this.soundbankFile != null && new File(this.soundbankFile).isFile()) {\n\t\t\t\tif (this.importedSoundbank == null) {\n\t\t\t\t\tthis.importedSoundbank = MidiSystem.getSoundbank(new File(this.soundbankFile));\n\t\t\t\t}\n\t\t\t\tif (this.importedSoundbank != null) {\n\t\t\t\t\tinstrument = this.importedSoundbank.getInstrument(this.toModelPatch(patch));\n\t\t\t\t\tif (instrument == null && patch.getBank() != 0) {\n\t\t\t\t\t\tinstrument = this.importedSoundbank.getInstrument(new ModelPatch(0, patch.getProgram(), patch.getBank() == PERCUSSION_BANK));\n\t\t\t\t\t}\n\t\t\t\t\tif (instrument != null) this.setInstrumentPatch(instrument, patch);\n\t\t\t\t\treturn instrument;\n\t\t\t\t}\n\t\t\t}\n\t\t\tPatch resourcePatch = patch;'''
-          if needle not in data:
-              raise SystemExit("ERROR: findInstrument no coincide")
-          data = data.replace(needle, repl, 1)
+          marker = "\t\t\tPatch resourcePatch = patch;"
+          injected = '''\t\t\tif (this.soundbankFile != null && new File(this.soundbankFile).isFile()) {\n\t\t\t\tif (this.importedSoundbank == null) {\n\t\t\t\t\tthis.importedSoundbank = MidiSystem.getSoundbank(new File(this.soundbankFile));\n\t\t\t\t}\n\t\t\t\tif (this.importedSoundbank != null) {\n\t\t\t\t\tinstrument = this.importedSoundbank.getInstrument(this.toModelPatch(patch));\n\t\t\t\t\tif (instrument == null && patch.getBank() != 0) {\n\t\t\t\t\t\tinstrument = this.importedSoundbank.getInstrument(new ModelPatch(0, patch.getProgram(), patch.getBank() == PERCUSSION_BANK));\n\t\t\t\t\t}\n\t\t\t\t\tif (instrument != null) this.setInstrumentPatch(instrument, patch);\n\t\t\t\t\treturn instrument;\n\t\t\t\t}\n\t\t\t}\n'''
+          if marker not in data:
+              raise SystemExit("ERROR: no se encontró el punto de carga de instrumentos SF2")
+          data = data.replace(marker, injected + marker, 1)
           write(manager, data)
 
           # Route each logical channel through a receiver whose SoundFont is read from
