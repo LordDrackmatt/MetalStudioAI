@@ -1,1302 +1,154 @@
 name: Build MetalStudio Android
-
 on:
   push:
-    branches: [main]
-  workflow_dispatch:
-
+    branches:
+    - main
+  workflow_dispatch: null
 permissions:
   contents: read
-
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout MetalStudioAI
-        uses: actions/checkout@v4
-
-      - name: Checkout TuxGuitar original
-        uses: actions/checkout@v4
-        with:
-          repository: helge17/tuxguitar
-          ref: ccc370c79dede2922ff8c2d46a14b33c7218c50a
-          path: tuxguitar-source
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: platform-tools
-
-      - name: Install Android SDK 35
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-
-      - name: Set up Gradle 8.9
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-
-      - name: Set independent MetalStudio package
-        run: |
-          set -e
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-          gradle = Path("tuxguitar-source/android/build-scripts/tuxguitar-android/apk/build.gradle")
-          data = gradle.read_text(encoding="utf-8")
-          data, n = re.subn(r'applicationId\s+["\']app\.tuxguitar\.android\.application["\']',
-                            'applicationId "com.metalstudio.android"', data, count=1)
-          if n != 1:
-              raise SystemExit("ERROR: applicationId original no encontrado")
-          gradle.write_text(data, encoding="utf-8")
-          manifest = Path("tuxguitar-source/android/build-scripts/tuxguitar-android/apk/src/main/AndroidManifest.xml")
-          data = manifest.read_text(encoding="utf-8")
-          data, n = re.subn(r'app\.tuxguitar\.android\.assets\.demo-songs',
-                            'com.metalstudio.android.assets.demo-songs', data)
-          if n != 1:
-              raise SystemExit("ERROR: autoridad del proveedor no encontrada")
-          manifest.write_text(data, encoding="utf-8")
-          PY
-
-      - name: Configure persistent MetalStudio signing
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
-            if [ -z "${!name:-}" ]; then
-              echo "ERROR: falta el secreto de GitHub $name"
-              exit 1
-            fi
-          done
-          KEYSTORE="$RUNNER_TEMP/metalstudio-upload.jks"
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
-          keytool -list -keystore "$KEYSTORE" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null
-          {
-            echo "ANDROID_KEYSTORE_PATH=$KEYSTORE"
-            echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
-            echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS"
-            echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
-          } >> "$GITHUB_ENV"
-
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-          gradle = Path("tuxguitar-source/android/build-scripts/tuxguitar-android/apk/build.gradle")
-          data = gradle.read_text(encoding="utf-8")
-
-          version = 'versionCode (26152300 + (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger())'
-          data, count = re.subn(r'versionCode\s+\d+', version, data, count=1)
-          if count != 1:
-              raise SystemExit("ERROR: no se pudo actualizar versionCode")
-
-          signing = """signingConfigs {
-          		stable {
-          			storeFile file(System.getenv("ANDROID_KEYSTORE_PATH"))
-          			storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
-          			keyAlias System.getenv("ANDROID_KEY_ALIAS")
-          			keyPassword System.getenv("ANDROID_KEY_PASSWORD")
-          		}
-          	}
-
-          	buildTypes {
-          		debug {
-          			signingConfig signingConfigs.stable
-          		}
-          		release {
-          			zipAlignEnabled true
-          			signingConfig signingConfigs.stable
-          		}
-          	}"""
-          data, count = re.subn(r'buildTypes\s*\{\s*release\s*\{\s*zipAlignEnabled\s+true\s*\}\s*\}', signing, data, count=1)
-          if count != 1:
-              raise SystemExit("ERROR: no se pudo configurar la firma estable")
-          gradle.write_text(data, encoding="utf-8")
-          print("Firma persistente y versionCode incremental configurados.")
-          PY
-
-      - name: Apply MetalStudio branding
-        run: |
-          set -e
-          test -f branding/metalstudio-icon.png || (echo "Falta branding/metalstudio-icon.png"; exit 1)
-          python3 -m pip install --quiet Pillow
-          python3 - <<'PY'
-          from PIL import Image
-          from pathlib import Path
-          import re
-          res = Path("tuxguitar-source/android/TuxGuitar-android/res")
-          image = Image.open("branding/metalstudio-icon.png").convert("RGBA")
-          for folder, size in {"drawable-mdpi":48,"drawable-hdpi":72,"drawable-xhdpi":96,"drawable-xxhdpi":144}.items():
-              target = res / folder
-              target.mkdir(parents=True, exist_ok=True)
-              image.resize((size,size), Image.Resampling.LANCZOS).save(target / "ic_launcher.png")
-          strings = res / "values/strings.xml"
-          data = strings.read_text(encoding="utf-8")
-          data, n = re.subn(r'(<string\s+name="app_name"\s*>).*?(</string>)',
-                            r'\1MetalStudio\2', data, count=1)
-          if n != 1:
-              raise SystemExit("ERROR: no se pudo cambiar el nombre")
-          strings.write_text(data, encoding="utf-8")
-          PY
-
-      - name: Build three-row MetalStudio interface
-        run: |
-          set -e
-          python3 - <<'PYCODE'
-          from pathlib import Path
-          import re
-          root = Path("tuxguitar-source/android/TuxGuitar-android")
-
-          # Two custom rows inside the main editor: quick actions and scrollable menus.
-          layout = root / "res/layout/view_main.xml"
-          xml = layout.read_text(encoding="utf-8")
-          if "main_access_bar" not in xml:
-              access = '''    <LinearLayout
-                  android:id="@+id/main_access_bar"
-                  android:layout_width="match_parent"
-                  android:layout_height="50dp"
-                  android:layout_below="@id/main_top"
-                  android:orientation="horizontal"
-                  android:gravity="center_vertical"
-                  android:paddingStart="6dp"
-                  android:paddingEnd="6dp"
-                  android:background="#111216" />
-          '''
-              commands = '''    <HorizontalScrollView
-                  android:id="@+id/main_command_bar"
-                  android:layout_width="match_parent"
-                  android:layout_height="46dp"
-                  android:layout_below="@id/main_access_bar"
-                  android:fillViewport="false"
-                  android:scrollbars="none"
-                  android:overScrollMode="never"
-                  android:background="#1A1B20">
-                  <LinearLayout
-                      android:id="@+id/main_command_bar_content"
-                      android:layout_width="wrap_content"
-                      android:layout_height="match_parent"
-                      android:orientation="horizontal"
-                      android:gravity="center_vertical"
-                      android:paddingStart="5dp"
-                      android:paddingEnd="5dp" />
-              </HorizontalScrollView>
-          '''
-              anchor = re.search(r'<FrameLayout\b(?=[^>]*android:id="@\+id/main_bottom")[^>]*>', xml, re.DOTALL)
-              if not anchor:
-                  raise SystemExit("ERROR: no se encontró main_bottom en view_main.xml")
-              xml = xml[:anchor.start()] + access + commands + xml[anchor.start():]
-          body = re.search(r'<FrameLayout\b(?=[^>]*android:id="@\+id/main_body")[^>]*>', xml, re.DOTALL)
-          if not body:
-              raise SystemExit("ERROR: no se encontró main_body en view_main.xml")
-          tag = body.group(0)
-          tag = re.sub(r'android:layout_below="[^"]+"', '', tag)
-          tag = tag[:-1] + ' android:layout_below="@id/main_command_bar">'
-          xml = xml[:body.start()] + tag + xml[body.end():]
-          layout.write_text(xml, encoding="utf-8")
-
-          java = root / "src/app/tuxguitar/android/menu/controller/impl/fragment/TGMainMenu.java"
-          data = java.read_text(encoding="utf-8")
-          imports = [
-              "android.graphics.Color", "android.graphics.drawable.GradientDrawable",
-              "android.view.Gravity", "android.view.ViewGroup", "android.util.TypedValue",
-              "android.widget.Button", "android.widget.HorizontalScrollView",
-              "android.widget.ImageButton", "android.widget.LinearLayout"
-          ]
-          for name in imports:
-              line = "import " + name + ";"
-              if line not in data:
-                  data = data.replace("import android.view.View;", "import android.view.View;\n" + line, 1)
-          if "private ImageButton metalStudioPlayButton;" not in data:
-              data = data.replace("private TextView tempoDisplayItem;",
-                                  "private TextView tempoDisplayItem;\n\tprivate ImageButton metalStudioPlayButton;", 1)
-
-          # Keep the original menu item listeners and tempo dialog, then build the visible rows.
-          if "this.initializeMetalStudioBars(menu);" not in data:
-              data = data.replace("this.updateTempoDisplay();", "this.updateTempoDisplay();\n\t\tthis.initializeMetalStudioBars(menu);", 1)
-          data = data.replace("public void updateTempoDisplay() {\n\t\tif (this.tempoDisplayItem == null) return;", "public void updateTempoDisplay() {\n\t\tif (this.metalStudioPlayButton != null) {\n\t\t\tString playIcon = MidiPlayer.getInstance(this.context).isRunning() ? \"ic_pause_circle_outline_white_24dp\" : \"ic_play_circle_outline_white_24dp\";\n\t\t\tint playIconId = getActivity().getResources().getIdentifier(playIcon, \"drawable\", getActivity().getPackageName());\n\t\t\tif (playIconId != 0) this.metalStudioPlayButton.setImageResource(playIconId);\n\t\t}\n\t\tif (this.tempoDisplayItem == null) return;", 1)
-
-          methods = r'''
-          private int metalDp(float value) {
-              return (int)(value * getActivity().getResources().getDisplayMetrics().density + 0.5f);
-          }
-
-          private GradientDrawable metalBackground(int fill, int stroke) {
-              GradientDrawable shape = new GradientDrawable();
-              shape.setColor(fill);
-              shape.setCornerRadius(metalDp(10));
-              shape.setStroke(metalDp(1), stroke);
-              return shape;
-          }
-
-          private Button metalTextButton(String title, LinearLayout parent) {
-              Button button = new Button(getActivity());
-              button.setText(title);
-              button.setAllCaps(true);
-              button.setTextColor(Color.WHITE);
-              button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-              button.setMinHeight(0);
-              button.setMinimumHeight(metalDp(38));
-              button.setPadding(metalDp(12), 0, metalDp(12), 0);
-              button.setBackground(metalBackground(Color.rgb(31, 33, 39), Color.rgb(45, 190, 185)));
-              LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                  ViewGroup.LayoutParams.WRAP_CONTENT, metalDp(38));
-              lp.setMargins(metalDp(3), 0, metalDp(3), 0);
-              parent.addView(button, lp);
-              return button;
-          }
-
-          private void metalOpenDrawerTab(int index) {
-              TGActivity activity = getActivity();
-              View drawerView = activity.findViewById(R.id.left_drawer);
-              View rootView = activity.findViewById(R.id.root_layout);
-              if (!(rootView instanceof androidx.drawerlayout.widget.DrawerLayout) || drawerView == null) return;
-              View tabView = drawerView.findViewById(R.id.main_drawer_tabHost);
-              if (tabView instanceof com.google.android.material.tabs.TabLayout) {
-                  com.google.android.material.tabs.TabLayout tabs = (com.google.android.material.tabs.TabLayout) tabView;
-                  if (tabs.getTabAt(index) != null) tabs.getTabAt(index).select();
-              }
-              androidx.drawerlayout.widget.DrawerLayout drawer =
-                  (androidx.drawerlayout.widget.DrawerLayout) rootView;
-              if (!drawer.isDrawerOpen(drawerView)) drawer.openDrawer(drawerView);
-          }
-
-          private void addMetalCommand(LinearLayout bar, Menu menu, int itemId, TGMenuController controller) {
-              android.view.MenuItem item = menu.findItem(itemId);
-              if (item == null) throw new IllegalStateException("No se encontró el comando " + itemId);
-              String title = String.valueOf(item.getTitle());
-              item.setVisible(false);
-              Button button = new Button(getActivity());
-              button.setText(title + "  ▾");
-              button.setAllCaps(false);
-              button.setTextColor(Color.rgb(238, 240, 244));
-              button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-              button.setMinHeight(0);
-              button.setMinimumHeight(metalDp(36));
-              button.setPadding(metalDp(11), 0, metalDp(11), 0);
-              button.setBackground(metalBackground(Color.rgb(34, 36, 43), Color.rgb(65, 75, 86)));
-              LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                  ViewGroup.LayoutParams.WRAP_CONTENT, metalDp(36));
-              lp.setMargins(metalDp(3), metalDp(4), metalDp(3), metalDp(4));
-              button.setLayoutParams(lp);
-              button.setOnClickListener(createContextMenuActionProcessor(controller));
-              bar.addView(button);
-          }
-
-          private void initializeMetalStudioBars(Menu menu) {
-              TGActivity activity = getActivity();
-              activity.getActionBarController().setDisplayHomeAsUpEnabled(false);
-              activity.getActionBarController().setDisplayShowTitleEnabled(true);
-              activity.getActionBarController().setTitle("MetalStudio");
-
-              View accessView = activity.findViewById(R.id.main_access_bar);
-              View commandView = activity.findViewById(R.id.main_command_bar_content);
-              if (!(accessView instanceof LinearLayout) || !(commandView instanceof LinearLayout)) {
-                  throw new IllegalStateException("No se encontraron las dos barras de MetalStudio.");
-              }
-              LinearLayout access = (LinearLayout) accessView;
-              LinearLayout commands = (LinearLayout) commandView;
-              access.removeAllViews();
-              commands.removeAllViews();
-
-              menu.findItem(R.id.action_tab_keyboard_toggle).setVisible(false);
-              menu.findItem(R.id.action_transport_play).setVisible(false);
-              menu.findItem(R.id.action_tempo_display).setVisible(false);
-
-              Button archive = metalTextButton("ARCHIVO", access);
-              archive.setOnClickListener(new View.OnClickListener() {
-                  @Override public void onClick(View view) { metalOpenDrawerTab(0); }
-              });
-              Button tracks = metalTextButton("PISTAS", access);
-              tracks.setOnClickListener(new View.OnClickListener() {
-                  @Override public void onClick(View view) { metalOpenDrawerTab(1); }
-              });
-
-              ImageButton pencil = new ImageButton(activity);
-              pencil.setImageResource(R.drawable.ic_edit_white_24dp);
-              pencil.setContentDescription("Mostrar teclado de edición");
-              pencil.setScaleType(android.widget.ImageView.ScaleType.CENTER);
-              pencil.setBackground(metalBackground(Color.rgb(31, 33, 39), Color.rgb(65, 75, 86)));
-              pencil.setOnClickListener(new View.OnClickListener() {
-                  @Override public void onClick(View view) { createActionProcessor(TGToggleTabKeyboardAction.NAME).process(); }
-              });
-              LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(metalDp(42), metalDp(38));
-              iconLp.setMargins(metalDp(3), 0, metalDp(3), 0);
-              access.addView(pencil, iconLp);
-
-              metalStudioPlayButton = new ImageButton(activity);
-              metalStudioPlayButton.setImageResource(R.drawable.ic_play_circle_outline_white_24dp);
-              metalStudioPlayButton.setContentDescription("Reproducir o detener");
-              metalStudioPlayButton.setScaleType(android.widget.ImageView.ScaleType.CENTER);
-              metalStudioPlayButton.setBackground(metalBackground(Color.rgb(31, 33, 39), Color.rgb(65, 75, 86)));
-              metalStudioPlayButton.setOnClickListener(new View.OnClickListener() {
-                  @Override public void onClick(View view) { createActionProcessor(TGTransportPlayAction.NAME).process(); }
-              });
-              access.addView(metalStudioPlayButton, iconLp);
-
-              if (this.tempoDisplayItem != null) {
-                  ViewGroup oldParent = (ViewGroup) this.tempoDisplayItem.getParent();
-                  if (oldParent != null) oldParent.removeView(this.tempoDisplayItem);
-                  this.tempoDisplayItem.setTextColor(Color.WHITE);
-                  this.tempoDisplayItem.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-                  this.tempoDisplayItem.setGravity(Gravity.CENTER);
-                  this.tempoDisplayItem.setPadding(metalDp(8), 0, metalDp(8), 0);
-                  this.tempoDisplayItem.setBackground(metalBackground(Color.rgb(31, 33, 39), Color.rgb(45, 190, 185)));
-                  access.addView(this.tempoDisplayItem, new LinearLayout.LayoutParams(
-                      ViewGroup.LayoutParams.WRAP_CONTENT, metalDp(38)));
-              }
-
-              addMetalCommand(commands, menu, R.id.action_menu_edit, new TGEditMenu(activity));
-              addMetalCommand(commands, menu, R.id.action_menu_view, new TGViewMenu(activity));
-              addMetalCommand(commands, menu, R.id.action_menu_composition, new TGCompositionMenu(activity));
-              addMetalCommand(commands, menu, R.id.action_menu_track, new TGTrackMenu(activity));
-              addMetalCommand(commands, menu, R.id.action_menu_measure, new TGMeasureMenu(activity));
-              addMetalCommand(commands, menu, R.id.action_menu_beat, new TGBeatMenu(activity));
-              addMetalCommand(commands, menu, R.id.action_menu_duration, new TGDurationMenu(activity));
-              addMetalCommand(commands, menu, R.id.action_menu_dynamic, new TGVelocityMenu(activity));
-              addMetalCommand(commands, menu, R.id.action_menu_effects, new TGEffectMenu(activity));
-              addMetalCommand(commands, menu, R.id.action_menu_transport, new TGTransportMenu(activity));
-              android.view.MenuItem settings = menu.findItem(R.id.action_menu_settings);
-              if (settings == null) throw new IllegalStateException("No se encontró Ajustes");
-              settings.setVisible(false);
-              Button settingsButton = new Button(activity);
-              settingsButton.setText(String.valueOf(settings.getTitle()) + "  ▾");
-              settingsButton.setAllCaps(false);
-              settingsButton.setTextColor(Color.rgb(238, 240, 244));
-              settingsButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-              settingsButton.setMinHeight(0);
-              settingsButton.setMinimumHeight(metalDp(36));
-              settingsButton.setPadding(metalDp(11), 0, metalDp(11), 0);
-              settingsButton.setBackground(metalBackground(Color.rgb(34, 36, 43), Color.rgb(65, 75, 86)));
-              LinearLayout.LayoutParams settingsLp = new LinearLayout.LayoutParams(
-                  ViewGroup.LayoutParams.WRAP_CONTENT, metalDp(36));
-              settingsLp.setMargins(metalDp(3), metalDp(4), metalDp(3), metalDp(4));
-              settingsButton.setLayoutParams(settingsLp);
-              settingsButton.setOnClickListener(createFragmentActionProcessor(new TGPreferencesFragmentController()));
-              commands.addView(settingsButton);
-              this.updateTempoDisplay();
-          }
-          '''
-          if "private void initializeMetalStudioBars(Menu menu)" not in data:
-              marker = "\tpublic void updateTempoDisplay()"
-              if marker not in data:
-                  raise SystemExit("ERROR: no se encontró el punto para insertar las barras en TGMainMenu.java")
-              data = data.replace(marker, methods + "\n" + marker, 1)
-          java.write_text(data, encoding="utf-8")
-
-          # Keep the app title in the ActionBar and completely remove the drawer hamburger.
-          drawer = root / "src/app/tuxguitar/android/drawer/TGDrawerManager.java"
-          source = drawer.read_text(encoding="utf-8")
-          source = source.replace("this.drawerToggle.setDrawerIndicatorEnabled(available);",
-                                  "this.drawerToggle.setDrawerIndicatorEnabled(false);", 1)
-          drawer.write_text(source, encoding="utf-8")
-
-          # Graphite / gunmetal palette with turquoise accents.
-          colors = root / "res/values/colors.xml"
-          colors.write_text('''<?xml version="1.0" encoding="utf-8"?>
-          <resources>
-              <color name="darkestColor">#0B0C0F</color>
-              <color name="darkColor">#15171C</color>
-              <color name="mediumColor">#252932</color>
-              <color name="lightColor">#B8BEC8</color>
-              <color name="lightestColor">#FFFFFF</color>
-              <color name="metalPrimary">#17191F</color>
-              <color name="metalPrimaryDark">#0B0C0F</color>
-              <color name="metalAccent">#2DBEB9</color>
-          </resources>
-          ''', encoding="utf-8")
-          styles = root / "res/values/styles.xml"
-          style = styles.read_text(encoding="utf-8")
-          anchor = '<style name="TGTheme" parent="AppBaseTheme">'
-          if anchor in style and 'name="colorPrimary"' not in style:
-              style = style.replace(anchor, anchor + '''
-                  <item name="colorPrimary">@color/metalPrimary</item>
-                  <item name="colorPrimaryDark">@color/metalPrimaryDark</item>
-                  <item name="colorAccent">@color/metalAccent</item>
-                  <item name="android:colorAccent">@color/metalAccent</item>''', 1)
-          styles.write_text(style, encoding="utf-8")
-          print("Interfaz de tres barras creada: título, accesos rápidos y menús horizontales.")
-          PYCODE
-
-      - name: Separate Archivo and Pistas panels
-        run: |
-          set -e
-          python3 - <<'PYCODE'
-          from pathlib import Path
-          import re
-
-          root = Path("tuxguitar-source/android/TuxGuitar-android")
-
-          # Hide the original tab strip and let the two MetalStudio buttons
-          # control which original drawer page is visible.
-          drawer_layout = root / "res/layout/view_main_drawer.xml"
-          xml = drawer_layout.read_text(encoding="utf-8")
-          tab = re.search(
-              r'<com\.google\.android\.material\.tabs\.TabLayout\b(?=[^>]*android:id="@\+id/main_drawer_tabHost")[^>]*>',
-              xml, re.DOTALL
-          )
-          if not tab:
-              raise SystemExit("ERROR: no se encontró main_drawer_tabHost")
-          tag = tab.group(0)
-          if 'android:visibility="gone"' not in tag:
-              tag = tag[:-1] + ' android:visibility="gone">'
-              xml = xml[:tab.start()] + tag + xml[tab.end():]
-
-          # Fill the drawer vertically now that its tab strip is hidden.
-          content = re.search(
-              r'<FrameLayout\b(?=[^>]*android:id="@\+id/main_drawer_tabContent")[^>]*>',
-              xml, re.DOTALL
-          )
-          if not content:
-              raise SystemExit("ERROR: no se encontró main_drawer_tabContent")
-          content_tag = content.group(0)
-          content_tag = re.sub(r'\s+android:layout_below="[^"]+"', '', content_tag)
-          if 'android:layout_alignParentTop=' not in content_tag:
-              content_tag = content_tag[:-1] + ' android:layout_alignParentTop="true">'
-          xml = xml[:content.start()] + content_tag + xml[content.end():]
-          drawer_layout.write_text(xml, encoding="utf-8")
-
-          # Replace the complete Java method with brace matching. This avoids
-          # fragile whitespace-sensitive substitutions.
-          java = root / "src/app/tuxguitar/android/menu/controller/impl/fragment/TGMainMenu.java"
-          data = java.read_text(encoding="utf-8")
-          signature = "private void metalOpenDrawerTab(int index)"
-          method_start = data.find(signature)
-          if method_start < 0:
-              raise SystemExit("ERROR: no se encontró metalOpenDrawerTab(int index)")
-          brace = data.find("{", method_start)
-          if brace < 0:
-              raise SystemExit("ERROR: apertura del método no encontrada")
-          depth = 0
-          method_end = -1
-          for pos in range(brace, len(data)):
-              if data[pos] == "{":
-                  depth += 1
-              elif data[pos] == "}":
-                  depth -= 1
-                  if depth == 0:
-                      method_end = pos + 1
-                      break
-          if method_end < 0:
-              raise SystemExit("ERROR: cierre de metalOpenDrawerTab no encontrado")
-
-          replacement = '''private void metalOpenDrawerTab(int index) {
-              if (index != 0 && index != 1) return;
-              TGActivity activity = getActivity();
-              View drawerView = activity.findViewById(R.id.left_drawer);
-              View rootView = activity.findViewById(R.id.root_layout);
-              if (drawerView == null || !(rootView instanceof androidx.drawerlayout.widget.DrawerLayout)) return;
-
-              View filePanel = drawerView.findViewById(R.id.main_drawer_file_tab);
-              View tracksPanel = drawerView.findViewById(R.id.main_drawer_track_tab);
-              if (filePanel == null || tracksPanel == null) {
-                  throw new IllegalStateException("No se encontraron los paneles laterales Archivo y Pistas.");
-              }
-
-              filePanel.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
-              tracksPanel.setVisibility(index == 1 ? View.VISIBLE : View.GONE);
-
-              androidx.drawerlayout.widget.DrawerLayout drawer =
-                  (androidx.drawerlayout.widget.DrawerLayout) rootView;
-              if (!drawer.isDrawerOpen(drawerView)) {
-                  drawer.openDrawer(drawerView);
-              }
-          }'''
-          data = data[:method_start] + replacement + data[method_end:]
-          java.write_text(data, encoding="utf-8")
-          print("Paneles laterales independientes configurados correctamente.")
-          PYCODE
-
-      - name: Fix time signature changes
-        run: |
-          set -e
-          python3 - <<'PY'
-          from pathlib import Path
-          path = Path("tuxguitar-source/common/TuxGuitar-lib/src/main/java/app/tuxguitar/song/managers/TGSongManager.java")
-          source = path.read_text(encoding="utf-8")
-          signature = "public void changeTimeSignature(TGSong song, TGMeasureHeader header,TGTimeSignature timeSignature,boolean toEnd)"
-          start = source.find(signature)
-          if start < 0:
-              raise SystemExit("ERROR: no se encontró changeTimeSignature()")
-          brace = source.find("{", start)
-          depth = 0
-          end = -1
-          for i in range(brace, len(source)):
-              if source[i] == "{":
-                  depth += 1
-              elif source[i] == "}":
-                  depth -= 1
-                  if depth == 0:
-                      end = i + 1
-                      break
-          if end < 0:
-              raise SystemExit("ERROR: final del método no encontrado")
-          replacement = '''public void changeTimeSignature(TGSong song, TGMeasureHeader header,TGTimeSignature timeSignature,boolean toEnd){
-                  header.getTimeSignature().copyFrom(timeSignature);
-                  autoCompleteSilences(song, header);
-                  if(toEnd){
-                      List<TGMeasureHeader> measures = getMeasureHeadersBeforeEnd(song, header.getStart() + 1);
-                      Iterator<TGMeasureHeader> it = measures.iterator();
-                      while(it.hasNext()){
-                          TGMeasureHeader nextHeader = it.next();
-                          nextHeader.getTimeSignature().copyFrom(timeSignature);
-                      }
-                  }
-              }'''
-          source = source[:start] + replacement + source[end:]
-          path.write_text(source, encoding="utf-8")
-          PY
-
-      - name: Generate TuxGuitar plugin sources
-        working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
-        run: gradle --no-daemon :apk:generateSources
-
-      - name: Add real WAV and per-track WAV export
-        working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
-        run: |
-          set -euo pipefail
-          SRC="apk/build/generated/tuxguitar-android-apk-src/src"
-          SHARE="apk/build/generated/tuxguitar-android-apk-src/share/META-INF/services/app.tuxguitar.util.plugin.TGPlugin"
-          mkdir -p "$SRC/app/tuxguitar/io/metalstudio/audio"
-
-          # Keep the custom plugins in the descriptor after Gradle regenerates it.
-          python3 - <<'PYREG'
-          from pathlib import Path
-          p = Path("apk/build.gradle")
-          s = p.read_text(encoding="utf-8")
-          original = 'file.text = files(fileNames).collect{it.getText()}.join(\"\\n\")'
-          replacement = '''file.text = files(fileNames).collect{it.getText()}.join(\"\\n\") + \"\\n\" +
-          \t\"app.tuxguitar.io.metalstudio.audio.MetalStudioWavPlugin\\n\" +
-          \t\"app.tuxguitar.io.metalstudio.audio.MetalStudioTracksPlugin\\n\"'''
-          if "app.tuxguitar.io.metalstudio.audio.MetalStudioWavPlugin" not in s:
-              if original not in s:
-                  raise SystemExit("No se encontró el registro de plugins en apk/build.gradle")
-              s = s.replace(original, replacement, 1)
-              p.write_text(s, encoding="utf-8")
-          PYREG
-
-          # Add offline-stream support to the existing Android Gervill synthesizer.
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path("../../TuxGuitar-android-gervill/src/app/tuxguitar/android/midi/port/gervill/MidiSynthesizerManager.java")
-          s = p.read_text(encoding="utf-8")
-          if "openOfflineStream(AudioFormat format)" not in s:
-              s = s.replace("import java.io.InputStream;", "import java.io.InputStream;\nimport javax.sound.sampled.AudioFormat;\nimport javax.sound.sampled.AudioInputStream;\nimport javax.sound.midi.MidiUnavailableException;")
-              marker = "\tpublic void open() {"
-              method = '''\tpublic AudioInputStream openOfflineStream(AudioFormat format) throws MidiUnavailableException {
-          \t\tAudioInputStream stream = this.synth.openStream(format, null);
-          \t\tthis.channels = this.synth.getChannels();
-          \t\tthis.synthesizerLoaded = this.synth.isOpen();
-          \t\treturn stream;
-          \t}
-          
-          '''
-              if marker not in s:
-                  raise SystemExit("No se encontró el punto de inserción de Gervill")
-              s = s.replace(marker, method + marker, 1)
-              p.write_text(s, encoding="utf-8")
-          PY
-
-          # Permit loading an imported SF2 file by its private-storage path.
-          python3 - <<'PYSF2'
-          from pathlib import Path
-          p = Path("../../TuxGuitar-android-gervill/src/app/tuxguitar/android/midi/port/gervill/MidiSynthesizerManager.java")
-          s = p.read_text(encoding="utf-8")
-          if "loadSoundbankResource(Patch patch)" not in s:
-              if "import java.io.File;" not in s:
-                  s = s.replace("import java.io.InputStream;", "import java.io.InputStream;\nimport java.io.File;")
-              start = s.find("\tpublic Instrument findInstrument(Patch patch) {")
-              end = s.find("\n\tpublic void loadInstrument(Patch patch)", start)
-              if start < 0 or end < 0:
-                  raise SystemExit("No se encontró findInstrument() de Gervill")
-              replacement = '''\tprivate Soundbank loadSoundbankResource(Patch patch) {
-          \t\ttry {
-          \t\t\tFile file = new File(this.resource);
-          \t\t\tif (file.isFile() && file.canRead()) return MidiSystem.getSoundbank(file);
-          \t\t\tString name = this.resource + "/instrument-" + patch.getBank() + "-" + patch.getProgram() + ".sf2";
-          \t\t\tInputStream input = TGResourceManager.getInstance(this.context).getResourceAsStream(name);
-          \t\t\tif (input == null) return null;
-          \t\t\ttry { return MidiSystem.getSoundbank(input); } finally { input.close(); }
-          \t\t} catch (Throwable error) { error.printStackTrace(); return null; }
-          \t}
-          \tpublic Instrument findInstrument(Patch patch) {
-          \t\tInstrument instrument = null;
-          \t\ttry {
-          \t\t\tPatch selected = patch;
-          \t\t\tSoundbank bank = this.loadSoundbankResource(selected);
-          \t\t\tif (bank != null) instrument = bank.getInstrument(this.toModelPatch(selected));
-          \t\t\tif (instrument == null && !(new File(this.resource)).isFile()) {
-          \t\t\t\tselected = this.toDefaultPatch(patch);
-          \t\t\t\tif (selected.getBank() != patch.getBank() || selected.getProgram() != patch.getProgram()) {
-          \t\t\t\t\tbank = this.loadSoundbankResource(selected);
-          \t\t\t\t\tif (bank != null) instrument = bank.getInstrument(this.toModelPatch(selected));
-          \t\t\t\t}
-          \t\t\t}
-          \t\t\tif (instrument != null) this.setInstrumentPatch(instrument, patch);
-          \t\t} catch (Throwable error) { error.printStackTrace(); }
-          \t\treturn instrument;
-          \t}
-          '''
-              s = s[:start] + replacement + s[end:]
-              p.write_text(s, encoding="utf-8")
-          PYSF2
-
-          # Route the per-track export through Android's folder picker (SAF).
-          python3 - <<'PYSAF'
-          from pathlib import Path
-          root = Path("../../TuxGuitar-android/src/app/tuxguitar/android/storage/saf")
-          provider = root / "TGSafProvider.java"
-          text = provider.read_text(encoding="utf-8")
-          old = """	public void saveDocumentAs(TGFileFormat fileFormat) {
-          		Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);"""
-          new = """	public void saveDocumentAs(TGFileFormat fileFormat) {
-          		if ("WAV por pistas".equals(fileFormat.getName())) {
-          			Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-          			intent.putExtra(EXTRA_SHOW_ADVANCED, true);
-          			this.getActionHandler().callStartActivityForResult(intent, new TGSafDirectorySaveHandler(this, fileFormat));
-          			return;
-          		}
-          		Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);"""
-          if "TGSafDirectorySaveHandler" not in text:
-              if old not in text: raise SystemExit("No se encontró saveDocumentAs en TGSafProvider")
-              provider.write_text(text.replace(old, new, 1), encoding="utf-8")
-
-          handler = root / "TGSafActionHandler.java"
-          text = handler.read_text(encoding="utf-8")
-          if "callWriteDirectory" not in text:
-              text = text.replace("import android.net.Uri;", "import android.net.Uri;\nimport app.tuxguitar.io.metalstudio.audio.MetalStudioDirectoryOutputStream;")
-              marker = "	public <T> void callChooserDialog("
-              method = """	public void callWriteDirectory(Uri treeUri, TGFileFormat fileFormat) {
-          		TGActionProcessor tgActionProcessor = this.createActionProcessor(TGWriteSongAction.NAME);
-          		TGActivity activity = TGActivityController.getInstance(this.context).getActivity();
-          		MetalStudioDirectoryOutputStream output = new MetalStudioDirectoryOutputStream(activity, treeUri);
-          		tgActionProcessor.setAttribute(TGWriteSongAction.ATTRIBUTE_OUTPUT_STREAM, output);
-          		tgActionProcessor.setAttribute(TGWriteSongAction.ATTRIBUTE_FORMAT, fileFormat);
-          		tgActionProcessor.process();
-          	}
-
-          """
-              if marker not in text: raise SystemExit("No se encontró punto de inserción en TGSafActionHandler")
-              handler.write_text(text.replace(marker, method + marker, 1), encoding="utf-8")
-
-          generated = Path("../../TuxGuitar-android/src/app/tuxguitar/io/metalstudio/audio")
-          generated.mkdir(parents=True, exist_ok=True)
-          (generated / "MetalStudioDirectoryOutputStream.java").write_text(r"""package app.tuxguitar.io.metalstudio.audio;
-
-          import android.app.Activity;
-          import android.net.Uri;
-          import android.provider.DocumentsContract;
-          import java.io.IOException;
-          import java.io.OutputStream;
-
-          public final class MetalStudioDirectoryOutputStream extends OutputStream {
-              private final Activity activity;
-              private final Uri parentDocument;
-
-              public MetalStudioDirectoryOutputStream(Activity activity, Uri treeUri) {
-                  this.activity = activity;
-                  this.parentDocument = DocumentsContract.buildDocumentUriUsingTree(
-                      treeUri, DocumentsContract.getTreeDocumentId(treeUri));
-              }
-
-              public OutputStream createFile(String name) throws IOException {
-                  try {
-                      Uri fileUri = DocumentsContract.createDocument(
-                          activity.getContentResolver(), parentDocument, "audio/wav", name);
-                      if (fileUri == null) throw new IOException("Android no pudo crear el archivo " + name);
-                      OutputStream stream = activity.getContentResolver().openOutputStream(fileUri, "w");
-                      if (stream == null) throw new IOException("No se pudo abrir el archivo " + name);
-                      return stream;
-                  } catch (Exception error) {
-                      if (error instanceof IOException) throw (IOException)error;
-                      throw new IOException("No se pudo crear " + name, error);
-                  }
-              }
-
-              public void write(int value) throws IOException {
-                  throw new IOException("Este flujo representa una carpeta, no un archivo WAV individual.");
-              }
-          }
-          """, encoding="utf-8")
-
-          saf_generated = Path("../../TuxGuitar-android/src/app/tuxguitar/android/storage/saf")
-          saf_generated.mkdir(parents=True, exist_ok=True)
-          (saf_generated / "TGSafDirectorySaveHandler.java").write_text(r"""package app.tuxguitar.android.storage.saf;
-
-          import android.app.Activity;
-          import android.content.Intent;
-          import android.net.Uri;
-          import app.tuxguitar.io.base.TGFileFormat;
-
-          public final class TGSafDirectorySaveHandler extends TGSafBaseHandler {
-              private final TGFileFormat fileFormat;
-              public TGSafDirectorySaveHandler(TGSafProvider provider, TGFileFormat fileFormat) {
-                  super(provider);
-                  this.fileFormat = fileFormat;
-              }
-              public void onActivityResult(int resultCode, Intent data) {
-                  super.onActivityResult(resultCode, data);
-                  if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
-                      Uri treeUri = data.getData();
-                      try {
-                          int flags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-                          if (flags != 0) getProvider().getActivity().getContentResolver().takePersistableUriPermission(treeUri, flags);
-                      } catch (Throwable ignored) { }
-                      getProvider().getActionHandler().callWriteDirectory(treeUri, fileFormat);
-                  }
-              }
-          }
-          """, encoding="utf-8")
-          PYSAF
-
-          cat > "$SRC/app/tuxguitar/io/metalstudio/audio/MetalStudioMidiSequence.java" <<'JAVA'
-          package app.tuxguitar.io.metalstudio.audio;
-
-          import java.util.ArrayList;
-          import java.util.List;
-          import javax.sound.midi.InvalidMidiDataException;
-          import javax.sound.midi.MetaMessage;
-          import javax.sound.midi.MidiMessage;
-          import javax.sound.midi.ShortMessage;
-          import app.tuxguitar.player.base.MidiSequenceHandler;
-          import app.tuxguitar.song.models.TGTimeSignature;
-
-          final class MetalStudioMidiSequence extends MidiSequenceHandler {
-              static final class Event {
-                  final long tick;
-                  final int track;
-                  final MidiMessage message;
-                  Event(long tick, int track, MidiMessage message) {
-                      this.tick = Math.max(0L, tick);
-                      this.track = track;
-                      this.message = message;
-                  }
-              }
-
-              private final List<Event> events = new ArrayList<Event>();
-              private final int selectedTrack;
-              private final int resolution;
-
-              MetalStudioMidiSequence(int trackCount, int resolution, int selectedTrack) {
-                  super(trackCount);
-                  this.selectedTrack = selectedTrack;
-                  this.resolution = Math.max(1, resolution);
-              }
-
-              private boolean acceptsTrack(int track) {
-                  return this.selectedTrack < 0 || track == this.selectedTrack;
-              }
-
-              List<Event> getEvents() { return this.events; }
-              int getResolution() { return this.resolution; }
-
-              private void addShort(int track, int command, int channel, int a, int b, long tick) {
-                  if (!acceptsTrack(track)) return;
-                  try {
-                      ShortMessage message = new ShortMessage();
-                      message.setMessage(command, channel & 15, a & 127, b & 127);
-                      this.events.add(new Event(tick, track, message));
-                  } catch (InvalidMidiDataException e) {
-                      throw new IllegalArgumentException(e);
-                  }
-              }
-
-              private void addMeta(int track, int type, byte[] data, long tick) {
-                  try {
-                      MetaMessage message = new MetaMessage();
-                      message.setMessage(type, data, data.length);
-                      this.events.add(new Event(tick, track, message));
-                  } catch (InvalidMidiDataException e) {
-                      throw new IllegalArgumentException(e);
-                  }
-              }
-
-              public void addNoteOn(long tick, int track, int channel, int note, int velocity, int voice, boolean bendMode) {
-                  addShort(track, ShortMessage.NOTE_ON, channel, note, velocity, tick);
-              }
-              public void addNoteOff(long tick, int track, int channel, int note, int velocity, int voice, boolean bendMode) {
-                  addShort(track, ShortMessage.NOTE_OFF, channel, note, velocity, tick);
-              }
-              public void addPitchBend(long tick, int track, int channel, int value, int voice, boolean bendMode) {
-                  int bend = Math.max(0, Math.min(16383, 8192 + ((value - 64) * 128)));
-                  addShort(track, ShortMessage.PITCH_BEND, channel, bend & 127, (bend >> 7) & 127, tick);
-              }
-              public void addControlChange(long tick, int track, int channel, int controller, int value) {
-                  addShort(track, ShortMessage.CONTROL_CHANGE, channel, controller, value, tick);
-              }
-              public void addProgramChange(long tick, int track, int channel, int instrument) {
-                  if (!acceptsTrack(track)) return;
-                  try {
-                      ShortMessage message = new ShortMessage();
-                      message.setMessage(ShortMessage.PROGRAM_CHANGE, channel & 15, instrument & 127, 0);
-                      this.events.add(new Event(tick, track, message));
-                  } catch (InvalidMidiDataException e) { throw new IllegalArgumentException(e); }
-              }
-              public void addTempoInUSQ(long tick, int track, int usq) {
-                  int value = Math.max(1, usq);
-                  addMeta(0, 0x51, new byte[]{(byte)(value >> 16), (byte)(value >> 8), (byte)value}, tick);
-              }
-              public void addTrackName(long tick, int track, String name) {
-                  if (!acceptsTrack(track)) return;
-                  byte[] data = (name == null ? "Pista" : name).getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                  addMeta(track, 0x03, data, tick);
-              }
-              public void addTimeSignature(long tick, int track, TGTimeSignature signature) { }
-              public void notifyFinish() { }
-          }
-          JAVA
-
-          cat > "$SRC/app/tuxguitar/io/metalstudio/audio/MetalStudioAudioSongWriter.java" <<'JAVA'
-          package app.tuxguitar.io.metalstudio.audio;
-
-          import java.io.OutputStream;
-          import java.util.ArrayList;
-          import java.util.Collections;
-          import java.util.Comparator;
-          import java.util.Iterator;
-          import java.util.List;
-          import javax.sound.midi.MetaMessage;
-          import javax.sound.midi.MidiMessage;
-          import javax.sound.midi.Patch;
-          import javax.sound.midi.Receiver;
-          import javax.sound.sampled.AudioFormat;
-          import javax.sound.sampled.AudioInputStream;
-          import app.tuxguitar.android.midi.port.gervill.MidiSettings;
-          import app.tuxguitar.android.midi.port.gervill.MidiSynthesizerManager;
-          import media.sound.AudioSynthesizer;
-          import app.tuxguitar.io.base.TGFileFormat;
-          import app.tuxguitar.io.base.TGFileFormatException;
-          import app.tuxguitar.io.base.TGSongWriter;
-          import app.tuxguitar.io.base.TGSongWriterHandle;
-          import app.tuxguitar.player.base.MidiSequenceParser;
-          import app.tuxguitar.song.managers.TGSongManager;
-          import app.tuxguitar.song.models.TGChannel;
-          import app.tuxguitar.song.models.TGTrack;
-          import app.tuxguitar.song.models.TGSong;
-          import app.tuxguitar.song.models.TGDuration;
-          import app.tuxguitar.util.TGContext;
-
-          public final class MetalStudioAudioSongWriter implements TGSongWriter {
-              public static final TGFileFormat WAV_FORMAT = new TGFileFormat("WAV - canción completa", "audio/wav", new String[]{"wav"});
-              public static final TGFileFormat TRACKS_FORMAT = new TGFileFormat("WAV por pistas", "audio/wav", new String[]{"wav"});
-              private static final AudioFormat AUDIO_FORMAT = new AudioFormat(44100.0f, 16, 2, true, false);
-              private final TGContext context;
-              private final boolean separateTracks;
-
-              MetalStudioAudioSongWriter(TGContext context, boolean separateTracks) {
-                  this.context = context;
-                  this.separateTracks = separateTracks;
-              }
-
-              public TGFileFormat getFileFormat() { return separateTracks ? TRACKS_FORMAT : WAV_FORMAT; }
-
-              public void write(TGSongWriterHandle handle) throws TGFileFormatException {
-                  try {
-                      TGSong song = handle.getSong();
-                      if (song == null || song.countTracks() == 0) throw new IllegalStateException("La canción no contiene pistas.");
-                      if (!separateTracks) {
-                          render(song, -1, handle.getOutputStream());
-                          return;
-                      }
-                      MetalStudioDirectoryOutputStream directory = (MetalStudioDirectoryOutputStream)handle.getOutputStream();
-                      for (int i = 0; i < song.countTracks(); i++) {
-                          TGTrack track = song.getTrack(i);
-                          String name = String.format(java.util.Locale.ROOT, "%02d - %s.wav", i + 1, safeName(track.getName()));
-                          OutputStream file = directory.createFile(name);
-                          try {
-                              render(song, i, file);
-                          } finally {
-                              file.close();
-                          }
-                      }
-                  } catch (Throwable error) {
-                      throw new TGFileFormatException(error);
-                  }
-              }
-
-              private String safeName(String value) {
-                  String name = value == null ? "Pista" : value.replaceAll("[\\\\/:*?\"<>|]", "_").trim();
-                  return name.length() == 0 ? "Pista" : name;
-              }
-
-              private List<MetalStudioMidiSequence.Event> collectEvents(MetalStudioMidiSequence sequence) {
-                  List<MetalStudioMidiSequence.Event> events = new ArrayList<MetalStudioMidiSequence.Event>(sequence.getEvents());
-                  Collections.sort(events, new Comparator<MetalStudioMidiSequence.Event>() {
-                      public int compare(MetalStudioMidiSequence.Event a, MetalStudioMidiSequence.Event b) {
-                          return a.tick < b.tick ? -1 : (a.tick == b.tick ? 0 : 1);
-                      }
-                  });
-                  return events;
-              }
-
-              private int tempoFrom(MidiMessage message, int current) {
-                  if (message instanceof MetaMessage && ((MetaMessage)message).getType() == 0x51) {
-                      byte[] data = ((MetaMessage)message).getData();
-                      if (data.length >= 3) {
-                          int tempo = ((data[0] & 255) << 16) | ((data[1] & 255) << 8) | (data[2] & 255);
-                          return tempo > 0 ? tempo : current;
-                      }
-                  }
-                  return current;
-              }
-
-              private long sequenceDurationMicros(MetalStudioMidiSequence sequence, List<MetalStudioMidiSequence.Event> events) {
-                  long elapsed = 0L;
-                  long previousTick = 0L;
-                  int tempo = 500000;
-                  int resolution = sequence.getResolution();
-                  int index = 0;
-                  while (index < events.size()) {
-                      long tick = events.get(index).tick;
-                      elapsed += ((tick - previousTick) * (long)tempo) / resolution;
-                      int end = index;
-                      while (end < events.size() && events.get(end).tick == tick) end++;
-                      for (int i = index; i < end; i++) tempo = tempoFrom(events.get(i).message, tempo);
-                      previousTick = tick;
-                      index = end;
-                  }
-                  return elapsed;
-              }
-
-              private void scheduleMidiEvents(MetalStudioMidiSequence sequence, Receiver receiver) throws Exception {
-                  List<MetalStudioMidiSequence.Event> events = collectEvents(sequence);
-                  long elapsedMicros = 0L;
-                  long previousTick = 0L;
-                  int tempo = 500000;
-                  int resolution = sequence.getResolution();
-                  int index = 0;
-                  while (index < events.size()) {
-                      long tick = events.get(index).tick;
-                      elapsedMicros += ((tick - previousTick) * (long)tempo) / resolution;
-                      int end = index;
-                      while (end < events.size() && events.get(end).tick == tick) end++;
-                      for (int i = index; i < end; i++) {
-                          MidiMessage message = events.get(i).message;
-                          if (!(message instanceof MetaMessage)) {
-                              receiver.send(message, elapsedMicros);
-                          }
-                      }
-                      for (int i = index; i < end; i++) tempo = tempoFrom(events.get(i).message, tempo);
-                      previousTick = tick;
-                      index = end;
-                  }
-              }
-
-              private void putIntLE(OutputStream out, long value) throws Exception {
-                  out.write((int)value & 255);
-                  out.write((int)(value >> 8) & 255);
-                  out.write((int)(value >> 16) & 255);
-                  out.write((int)(value >> 24) & 255);
-              }
-
-              private void writeWav(AudioInputStream audio, long frames, OutputStream output) throws Exception {
-                  long dataLength = frames * AUDIO_FORMAT.getFrameSize();
-                  if (dataLength > 0x7ffff000L) throw new IllegalStateException("La exportación WAV supera el límite de tamaño RIFF.");
-                  output.write(new byte[]{'R','I','F','F'});
-                  putIntLE(output, 36L + dataLength);
-                  output.write(new byte[]{'W','A','V','E','f','m','t',' '});
-                  putIntLE(output, 16);
-                  output.write(1); output.write(0);
-                  output.write(2); output.write(0);
-                  putIntLE(output, 44100);
-                  putIntLE(output, 44100L * AUDIO_FORMAT.getFrameSize());
-                  output.write(AUDIO_FORMAT.getFrameSize()); output.write(0);
-                  output.write(16); output.write(0);
-                  output.write(new byte[]{'d','a','t','a'});
-                  putIntLE(output, dataLength);
-                  byte[] buffer = new byte[16384];
-                  long remaining = dataLength;
-                  while (remaining > 0) {
-                      int wanted = (int)Math.min((long)buffer.length, remaining);
-                      int count = audio.read(buffer, 0, wanted);
-                      if (count < 0) throw new IllegalStateException("El sintetizador terminó antes de completar el WAV.");
-                      if (count == 0) continue;
-                      output.write(buffer, 0, count);
-                      remaining -= count;
-                  }
-                  output.flush();
-              }
-
-              private void render(TGSong song, int selectedTrack, OutputStream output) throws Exception {
-                  boolean[] oldMute = new boolean[song.countTracks()];
-                  boolean[] oldSolo = new boolean[song.countTracks()];
-                  for (int i = 0; i < song.countTracks(); i++) {
-                      TGTrack track = song.getTrack(i);
-                      oldMute[i] = track.isMute();
-                      oldSolo[i] = track.isSolo();
-                      if (selectedTrack >= 0) {
-                          track.setSolo(false);
-                          track.setMute(i != selectedTrack);
-                      }
-                  }
-
-                  MidiSynthesizerManager synthManager = null;
-                  AudioInputStream audio = null;
-                  Receiver receiver = null;
-                  try {
-                      MetalStudioMidiSequence handler = new MetalStudioMidiSequence(song.countTracks() + 1, (int)TGDuration.QUARTER_TIME, selectedTrack < 0 ? -1 : selectedTrack + 1);
-                      int flags = (MidiSequenceParser.DEFAULT_EXPORT_FLAGS | MidiSequenceParser.ADD_BANK_SELECT)
-                          & ~MidiSequenceParser.ADD_FIRST_TICK_MOVE;
-                      new MidiSequenceParser(song, new TGSongManager(), flags).parse(handler);
-
-                      MidiSettings settings = new MidiSettings(context);
-                      String resource = settings.getSoundBankCount() > 0 ? settings.getSoundBankResource(0) : "soundbank-lightweight";
-                      if (resource == null || resource.length() == 0) resource = "soundbank-lightweight";
-                      synthManager = new MidiSynthesizerManager(context, resource);
-                      audio = synthManager.openOfflineStream(AUDIO_FORMAT);
-
-                      Iterator<TGChannel> channels = song.getChannels();
-                      while (channels.hasNext()) {
-                          TGChannel channel = channels.next();
-                          synthManager.loadInstrument(new Patch(channel.getBank(), channel.getProgram()));
-                      }
-
-                      AudioSynthesizer synth = (AudioSynthesizer)synthManager.getSynth();
-                      receiver = synth.getReceiver();
-                      List<MetalStudioMidiSequence.Event> events = collectEvents(handler);
-                      long micros = sequenceDurationMicros(handler, events);
-                      long frames = ((micros + 2000000L) * (long)AUDIO_FORMAT.getSampleRate()) / 1000000L;
-                      scheduleMidiEvents(handler, receiver);
-                      AudioInputStream bounded = new AudioInputStream(audio, AUDIO_FORMAT, frames);
-                      writeWav(bounded, frames, output);
-                  } finally {
-                      if (receiver != null) try { receiver.close(); } catch (Throwable ignored) { }
-                      if (audio != null) try { audio.close(); } catch (Throwable ignored) { }
-                      if (synthManager != null) try { synthManager.close(); } catch (Throwable ignored) { }
-                      for (int i = 0; i < song.countTracks(); i++) {
-                          song.getTrack(i).setMute(oldMute[i]);
-                          song.getTrack(i).setSolo(oldSolo[i]);
-                      }
-                  }
-              }
-          }
-
-          JAVA
-
-          cat > "$SRC/app/tuxguitar/io/metalstudio/audio/MetalStudioWavPlugin.java" <<'JAVA'
-          package app.tuxguitar.io.metalstudio.audio;
-          import app.tuxguitar.io.base.TGSongWriter;
-          import app.tuxguitar.io.plugin.TGSongWriterPlugin;
-          import app.tuxguitar.util.TGContext;
-          import app.tuxguitar.util.plugin.TGPluginException;
-          public final class MetalStudioWavPlugin extends TGSongWriterPlugin {
-              public String getModuleId() { return "metalstudio-wav-export"; }
-              protected TGSongWriter createOutputStream(TGContext context) throws TGPluginException {
-                  return new MetalStudioAudioSongWriter(context, false);
-              }
-          }
-          JAVA
-
-          cat > "$SRC/app/tuxguitar/io/metalstudio/audio/MetalStudioTracksPlugin.java" <<'JAVA'
-          package app.tuxguitar.io.metalstudio.audio;
-          import app.tuxguitar.io.base.TGSongWriter;
-          import app.tuxguitar.io.plugin.TGSongWriterPlugin;
-          import app.tuxguitar.util.TGContext;
-          import app.tuxguitar.util.plugin.TGPluginException;
-          public final class MetalStudioTracksPlugin extends TGSongWriterPlugin {
-              public String getModuleId() { return "metalstudio-tracks-wav-export"; }
-              protected TGSongWriter createOutputStream(TGContext context) throws TGPluginException {
-                  return new MetalStudioAudioSongWriter(context, true);
-              }
-          }
-          JAVA
-
-          echo "Fuentes WAV preparadas; registro integrado en generateSources."
-
-      - name: Add real per-channel SoundFont library and routing
-        run: |
-          set -euo pipefail
-          python3 - <<'PYCODE'
-          from pathlib import Path
-          import re
-
-          base = Path("tuxguitar-source")
-          core = base / "android/TuxGuitar-android/src"
-          gm = base / "common/TuxGuitar-gm-utils/src"
-          gervill = base / "android/TuxGuitar-android-gervill/src"
-
-          def read(path):
-              p = Path(path)
-              if not p.exists():
-                  raise SystemExit("ERROR: falta " + str(p))
-              return p.read_text(encoding="utf-8")
-
-          def write(path, data):
-              target = Path(path)
-              target.parent.mkdir(parents=True, exist_ok=True)
-              target.write_text(data, encoding="utf-8")
-
-          # A small optional capability keeps non-Gervill GMReceiver implementations compatible.
-          settings_interface = gm / "app/tuxguitar/gm/port/GMReceiverSettings.java"
-          write(settings_interface, '''package app.tuxguitar.gm.port;\n\npublic interface GMReceiverSettings {\n    void setSoundFont(String path);\n}\n''')
-
-          proxy = gm / "app/tuxguitar/gm/port/GMReceiverProxy.java"
-          data = read(proxy)
-          data = data.replace("public class GMReceiverProxy implements GMReceiver {", "public class GMReceiverProxy implements GMReceiver, GMReceiverSettings {")
-          if "public void setSoundFont(String path)" not in data:
-              pos = data.rfind("}")
-              data = data[:pos] + '''\n\tpublic void setSoundFont(String path) {\n\t\tif (this.receiver instanceof GMReceiverSettings) {\n\t\t\t((GMReceiverSettings) this.receiver).setSoundFont(path);\n\t\t}\n\t}\n''' + data[pos:]
-          write(proxy, data)
-
-          channel = gm / "app/tuxguitar/gm/port/GMChannel.java"
-          data = read(channel)
-          marker = 'public class GMChannel implements MidiChannel{'
-          if marker not in data:
-              raise SystemExit("ERROR: GMChannel no coincide con la versión esperada")
-          needle = '''\tpublic void sendParameter(String key, String value) throws MidiPlayerException{\n\t\tif( key.equals(GMChannelRoute.PARAMETER_GM_CHANNEL_1)) {'''
-          repl = '''\tpublic void sendParameter(String key, String value) throws MidiPlayerException{\n\t\tif ("metalstudio.soundfont.path".equals(key) && this.receiver instanceof GMReceiverSettings) {\n\t\t\t((GMReceiverSettings) this.receiver).setSoundFont(value);\n\t\t}\n\t\tif( key.equals(GMChannelRoute.PARAMETER_GM_CHANNEL_1)) {'''
-          if needle not in data:
-              raise SystemExit("ERROR: no se encontró sendParameter de GMChannel")
-          data = data.replace(needle, repl, 1)
-          old_all_notes = "\tpublic void sendAllNotesOff() throws MidiPlayerException {\n\t\tthis.receiver.sendAllNotesOff();\n\t}"
-          new_all_notes = "\tpublic void sendAllNotesOff() throws MidiPlayerException {\n\t\tthis.receiver.sendControlChange(this.route.getChannel1(), MidiControllers.ALL_NOTES_OFF, 0);\n\t\tif (this.route.getChannel2() != this.route.getChannel1()) this.receiver.sendControlChange(this.route.getChannel2(), MidiControllers.ALL_NOTES_OFF, 0);\n\t}"
-          if old_all_notes not in data: raise SystemExit("ERROR: sendAllNotesOff de GMChannel no coincide")
-          data = data.replace(old_all_notes, new_all_notes, 1)
-          write(channel, data)
-
-          output_port = gm / "app/tuxguitar/gm/port/GMOutputPort.java"
-          data = read(output_port)
-          needle = '''\tpublic abstract GMReceiver getReceiver() throws MidiPlayerException;\n'''
-          repl = needle + '''\n\tpublic GMReceiver getReceiver(int channelId) throws MidiPlayerException {\n\t\treturn this.getReceiver();\n\t}\n'''
-          if needle not in data:
-              raise SystemExit("ERROR: no se encontró getReceiver() en GMOutputPort")
-          data = data.replace(needle, repl, 1)
-          write(output_port, data)
-
-          synthesizer = gm / "app/tuxguitar/gm/port/GMSynthesizer.java"
-          data = read(synthesizer)
-          old = 'channel = new GMChannel(channelId, this.router, this.outputPort.getReceiver());'
-          new = 'channel = new GMChannel(channelId, this.router, this.outputPort.getReceiver(channelId));'
-          if old not in data:
-              raise SystemExit("ERROR: no se encontró creación de GMChannel")
-          write(synthesizer, data.replace(old, new, 1))
-
-          # Soundbank-aware Gervill manager: imported SF2 is opened as a real Soundbank.
-          manager = gervill / "app/tuxguitar/android/midi/port/gervill/MidiSynthesizerManager.java"
-          data = read(manager)
-          # The preceding WAV step already teaches findInstrument() to load an SF2
-          # directly from a file path. Do not patch that method a second time: its
-          # implementation is different from upstream and has no resourcePatch anchor.
-          if "loadSoundbankResource(Patch patch)" not in data or "public Instrument findInstrument(Patch patch)" not in data:
-              raise SystemExit("ERROR: el cargador SF2 preparado en el paso WAV no está presente")
-
-          # Give every logical channel its own receiver and imported synth lifecycle.
-          port = gervill / "app/tuxguitar/android/midi/port/gervill/MidiOutputPortImpl.java"
-          data = read(port)
-          data = data.replace("import app.tuxguitar.gm.port.GMReceiver;", "import app.tuxguitar.gm.port.GMReceiver;\nimport app.tuxguitar.gm.port.GMReceiverSettings;\nimport java.io.File;\nimport java.util.HashMap;\nimport java.util.Map;")
-          data = data.replace("\tprivate String soundBankName;", "\tprivate String soundBankName;\n\tprivate final Map<Integer, TrackSoundFontReceiver> trackReceivers = new HashMap<Integer, TrackSoundFontReceiver>();")
-          # The default synth is owned by the port. Imported per-channel synths
-          # are closed with their receiver when the port closes.
-          needle = '''\tpublic GMReceiver getReceiver() {\n\t\tif( this.synthManager != null ) {\n\t\t\treturn this.synthManager.getReceiver();\n\t\t}\n\t\treturn null;\n\t}\n'''
-          repl = needle + '''\n\tpublic synchronized GMReceiver getReceiver(final int channelId) {
-              Integer key = Integer.valueOf(channelId);
-              TrackSoundFontReceiver receiver = this.trackReceivers.get(key);
-              if (receiver == null) { receiver = new TrackSoundFontReceiver(); this.trackReceivers.put(key, receiver); }
-              return receiver;
-          }
-
-          private final class TrackSoundFontReceiver implements GMReceiver, GMReceiverSettings {
-              private MidiSynthesizerManager selectedManager;
-              private String selectedPath;
-              public synchronized void setSoundFont(String path) {
-                  if (path == null || path.length() == 0) path = null;
-                  if (path == null ? this.selectedPath == null : path.equals(this.selectedPath)) return;
-                  if (this.selectedManager != null) { this.selectedManager.close(); this.selectedManager = null; }
-                  this.selectedPath = path;
-                  if (path != null) {
-                      File file = new File(path);
-                      if (file.isFile()) {
-                          this.selectedManager = new MidiSynthesizerManager(context, path);
-                          this.selectedManager.open();
-                      }
-                  }
-              }
-              private synchronized GMReceiver receiver() {
-                  MidiSynthesizerManager manager = this.selectedManager != null ? this.selectedManager : synthManager;
-                  return manager != null ? manager.getReceiver() : null;
-              }
-              public void sendAllNotesOff() throws MidiPlayerException { GMReceiver r=receiver(); if(r!=null) r.sendAllNotesOff(); }
-              public void sendNoteOn(int channel,int key,int velocity) throws MidiPlayerException { GMReceiver r=receiver(); if(r!=null) r.sendNoteOn(channel,key,velocity); }
-              public void sendNoteOff(int channel,int key,int velocity) throws MidiPlayerException { GMReceiver r=receiver(); if(r!=null) r.sendNoteOff(channel,key,velocity); }
-              public void sendProgramChange(int channel,int value) throws MidiPlayerException { GMReceiver r=receiver(); if(r!=null) r.sendProgramChange(channel,value); }
-              public void sendControlChange(int channel,int controller,int value) throws MidiPlayerException { GMReceiver r=receiver(); if(r!=null) r.sendControlChange(channel,controller,value); }
-              public void sendPitchBend(int channel,int value) throws MidiPlayerException { GMReceiver r=receiver(); if(r!=null) r.sendPitchBend(channel,value); }
-          }
-          '''
-          if needle not in data:
-              raise SystemExit("ERROR: getReceiver de MidiOutputPortImpl no coincide")
-          data = data.replace(needle, repl, 1)
-          write(port, data)
-
-          # Library UI and project-persistent channel assignment.
-          library = core / "app/tuxguitar/android/soundfont/MetalSoundFontLibrary.java"
-          write(library, '''package app.tuxguitar.android.soundfont;\n\nimport android.app.AlertDialog;\nimport android.content.Intent;\nimport android.database.Cursor;\nimport android.net.Uri;\nimport android.provider.OpenableColumns;\nimport android.widget.Toast;\n\nimport app.tuxguitar.android.activity.TGActivity;\nimport app.tuxguitar.document.TGDocumentManager;\nimport app.tuxguitar.song.factory.TGFactory;\nimport app.tuxguitar.song.models.TGChannel;\nimport app.tuxguitar.song.models.TGChannelParameter;\nimport app.tuxguitar.song.models.TGTrack;\nimport app.tuxguitar.util.TGContext;\n\nimport java.io.File;\nimport java.io.FileOutputStream;\nimport java.io.InputStream;\nimport java.util.ArrayList;\nimport java.util.Iterator;\nimport java.util.List;\n\npublic final class MetalSoundFontLibrary {\n    private static final int REQUEST_IMPORT = 7418;\n    private static final String PARAMETER = "metalstudio.soundfont.path";\n    private static final String PREFS = "metalstudio_soundfonts";\n    private static final String PENDING = "pending_channel";\n    private static final String PENDING_KEY = "pending_project_key";\n    private MetalSoundFontLibrary() {}\n\n    private static File directory(TGActivity activity) {\n        File dir = new File(activity.getFilesDir(), "soundfonts");\n        if (!dir.exists()) dir.mkdirs();\n        return dir;\n    }\n\n    private static List<File> files(TGActivity activity) {\n        List<File> result = new ArrayList<File>();\n        File[] list = directory(activity).listFiles();\n        if (list != null) for (File file : list) if (file.isFile() && file.getName().toLowerCase().endsWith(".sf2")) result.add(file);\n        return result;\n    }\n\n    private static TGChannel channel(TGTrack track) {\n        if (track == null || track.getSong() == null) return null;\n        Iterator<TGChannel> it = track.getSong().getChannels();\n        while (it.hasNext()) { TGChannel ch = it.next(); if (ch.getChannelId() == track.getChannelId()) return ch; }\n        return null;\n    }\n\n    private static String assigned(TGChannel channel) {\n        if (channel == null) return null;\n        Iterator<TGChannelParameter> it = channel.getParameters();\n        while (it.hasNext()) { TGChannelParameter p = it.next(); if (PARAMETER.equals(p.getKey())) return p.getValue(); }\n        return null;\n    }\n\n    private static void assign(TGChannel channel, String path) {\n        if (channel == null) return;\n        TGChannelParameter found = null;\n        Iterator<TGChannelParameter> it = channel.getParameters();\n        while (it.hasNext()) { TGChannelParameter p = it.next(); if (PARAMETER.equals(p.getKey())) { found = p; break; } }\n        if (path == null) { if (found != null) { for (int i=channel.countParameters()-1;i>=0;i--) if (PARAMETER.equals(channel.getParameter(i).getKey())) channel.removeParameter(i); } return; }\n        if (found == null) { found = new TGFactory().newChannelParameter(); found.setKey(PARAMETER); channel.addParameter(found); }\n        found.setValue(path);\n    }\n\n    private static String projectKey(TGTrack track) {\n        if (track == null || track.getSong() == null) return null;\n        app.tuxguitar.song.models.TGSong song = track.getSong();\n        String raw = song.getName() + "|" + song.getArtist() + "|" + song.getAlbum() + "|" + song.getAuthor() + "|" + track.getNumber() + "|" + track.getName() + "|" + track.getChannelId();\n        return "assignment." + Integer.toHexString(raw.hashCode());\n    }\n\n    public static void restore(TGActivity activity, TGTrack track) {\n        TGChannel ch = channel(track); if (ch == null || assigned(ch) != null) return;\n        String key = projectKey(track); if (key == null) return;\n        String path = activity.getSharedPreferences(PREFS, 0).getString(key, null);\n        if (path != null && new File(path).isFile()) assign(ch, path);\n    }\n\n    private static void saveAssignment(TGActivity activity, TGTrack track, String path) {\n        String key = projectKey(track); if (key == null) return;\n        android.content.SharedPreferences.Editor editor = activity.getSharedPreferences(PREFS, 0).edit();\n        if (path == null) editor.remove(key); else editor.putString(key, path);\n        editor.apply();\n    }\n\n    public static String label(TGActivity activity, TGTrack track) {\n        restore(activity, track);\n        TGChannel ch = channel(track); String path = assigned(ch);\n        if (path == null || path.length() == 0) return "SF2";\n        return new File(path).getName();\n    }\n\n    public static void showPicker(final TGActivity activity, final TGTrack track) {\n        final TGChannel ch = channel(track);\n        if (ch == null) { Toast.makeText(activity, "La pista no tiene un canal de instrumento asignado", Toast.LENGTH_LONG).show(); return; }\n        final List<File> soundfonts = files(activity);\n        final List<String> labels = new ArrayList<String>();\n        labels.add("Usar SoundFont predeterminado");\n        for (File f : soundfonts) labels.add(f.getName());\n        labels.add("＋ Importar archivo SF2…");\n        final String current = assigned(ch);\n        new AlertDialog.Builder(activity).setTitle("SoundFont · " + track.getName())\n            .setItems(labels.toArray(new String[labels.size()]), (dialog, which) -> {\n                if (which == labels.size()-1) {\n                    activity.getSharedPreferences(PREFS, 0).edit().putInt(PENDING, ch.getChannelId()).putString(PENDING_KEY, projectKey(track)).apply();\n                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT); intent.addCategory(Intent.CATEGORY_OPENABLE); intent.setType("application/octet-stream"); intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/octet-stream", "audio/x-soundfont", "audio/sf2"});\n                    activity.startActivityForResult(intent, REQUEST_IMPORT);\n                } else if (which == 0) { assign(ch, null); saveAssignment(activity, track, null); Toast.makeText(activity, "SoundFont predeterminado seleccionado. Guarda el proyecto.", Toast.LENGTH_SHORT).show(); }\n                else { showPresetPicker(activity, track, ch, soundfonts.get(which-1)); }\n            }).setNegativeButton("Cancelar", null).show();\n    }\n\n    private static int u16(byte[] data, int offset) { return (data[offset] & 255) | ((data[offset+1] & 255) << 8); }\n    private static long u32(byte[] data, int offset) { return ((long)data[offset] & 255) | (((long)data[offset+1] & 255) << 8) | (((long)data[offset+2] & 255) << 16) | (((long)data[offset+3] & 255) << 24); }\n    private static String ascii(byte[] data, int offset, int length) { int end=offset; while(end<offset+length && data[end]!=0) end++; try { return new String(data, offset, end-offset, "US-ASCII").trim(); } catch(Exception e) { return ""; } }\n\n    private static final class Preset {\n        final String name; final int bank; final int program;\n        Preset(String name, int bank, int program) { this.name=name; this.bank=bank; this.program=program; }\n        public String toString() { return "Banco " + bank + " · Programa " + program + " — " + name; }\n    }\n\n    private static List<Preset> readPresets(File file) throws Exception {\n        List<Preset> result = new ArrayList<Preset>();\n        byte[] bytes = new byte[(int)file.length()]; InputStream input = new java.io.FileInputStream(file); int read=0; while(read<bytes.length) { int n=input.read(bytes, read, bytes.length-read); if(n<0) break; read+=n; } input.close();\n        if(read<12 || !"RIFF".equals(ascii(bytes,0,4)) || !"sfbk".equals(ascii(bytes,8,4))) throw new IllegalArgumentException("El archivo no es un SoundFont SF2 válido");\n        int offset=12;\n        while(offset+8<=read) { String id=ascii(bytes,offset,4); long size=u32(bytes,offset+4); int start=offset+8; long endLong=(long)start+size; if(endLong>read) break; int end=(int)endLong;\n            if("LIST".equals(id) && size>=4 && "pdta".equals(ascii(bytes,start,4))) {\n                int sub=start+4; while(sub+8<=end) { String subId=ascii(bytes,sub,4); long subSize=u32(bytes,sub+4); int subStart=sub+8; long subEndLong=(long)subStart+subSize; if(subEndLong>end || subEndLong>read) break; int subEnd=(int)subEndLong;\n                    if("phdr".equals(subId)) { for(int p=subStart; p+38<=subEnd; p+=38) { String name=ascii(bytes,p,20); int program=u16(bytes,p+20); int bank=u16(bytes,p+22); if(!"EOP".equals(name) && name.length()>0) result.add(new Preset(name,bank,program)); } }\n                    sub=subEnd+(int)(subSize & 1);\n                }\n            }\n            offset=end+(int)(size & 1);\n        }\n        return result;\n    }\n\n    private static void showPresetPicker(final TGActivity activity, final TGTrack track, final TGChannel channel, final File file) {\n        try { final List<Preset> presets=readPresets(file); if(presets.isEmpty()) throw new IllegalArgumentException("El SF2 no contiene presets legibles");\n            String[] labels=new String[presets.size()]; for(int i=0;i<presets.size();i++) labels[i]=presets.get(i).toString();\n            new AlertDialog.Builder(activity).setTitle("Banco y preset · " + (track != null ? track.getName() : file.getName())).setItems(labels, (dialog,which)->{ Preset p=presets.get(which); assign(channel,file.getAbsolutePath()); if (track != null) saveAssignment(activity,track,file.getAbsolutePath()); channel.setBank((short)p.bank); channel.setProgram((short)p.program); Toast.makeText(activity,"SoundFont, banco y preset asignados. Guarda el proyecto.",Toast.LENGTH_LONG).show(); }).setNegativeButton("Cancelar",null).show();\n        } catch(Throwable error) { Toast.makeText(activity,"No se pudieron leer los presets del SF2: " + error.getMessage(),Toast.LENGTH_LONG).show(); }\n    }\n\n    public static boolean onActivityResult(TGActivity activity, int requestCode, int resultCode, Intent data) {\n        if (requestCode != REQUEST_IMPORT) return false;\n        if (resultCode != TGActivity.RESULT_OK || data == null || data.getData() == null) return true;\n        Uri uri = data.getData(); int channelId = activity.getSharedPreferences(PREFS, 0).getInt(PENDING, -1); String pendingKey = activity.getSharedPreferences(PREFS, 0).getString(PENDING_KEY, null);\n        if (channelId < 0) return true;\n        String name = "SoundFont-" + System.currentTimeMillis() + ".sf2";\n        Cursor cursor = activity.getContentResolver().query(uri, null, null, null, null);\n        if (cursor != null) { try { int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME); if (index >= 0 && cursor.moveToFirst()) { String candidate = cursor.getString(index); if (candidate != null && candidate.toLowerCase().endsWith(".sf2")) name = candidate.replaceAll("[^A-Za-z0-9._-]", "_"); } } finally { cursor.close(); } }\n        File target = new File(directory(activity), name);\n        if (target.exists()) { int dot = name.lastIndexOf('.'); String stem = dot > 0 ? name.substring(0, dot) : name; target = new File(directory(activity), stem + "-" + System.currentTimeMillis() + ".sf2"); }\n        try { InputStream in = activity.getContentResolver().openInputStream(uri); if (in == null) throw new IllegalStateException("No se pudo leer el archivo seleccionado");\n            byte[] header = new byte[12]; int headerLength = 0; while (headerLength < header.length) { int got = in.read(header, headerLength, header.length-headerLength); if (got < 0) break; headerLength += got; }\n            if (headerLength < 12 || header[0] != 'R' || header[1] != 'I' || header[2] != 'F' || header[3] != 'F' || header[8] != 's' || header[9] != 'f' || header[10] != 'b' || header[11] != 'k') { in.close(); throw new IllegalArgumentException("El archivo no parece ser un SoundFont SF2 válido"); }\n            FileOutputStream out = new FileOutputStream(target); out.write(header, 0, headerLength); byte[] buffer = new byte[65536]; int n; while ((n = in.read(buffer)) > 0) out.write(buffer, 0, n); in.close(); out.close();\n            TGContext context = activity.findContext(); TGChannel selected = null; Iterator<TGChannel> channels = TGDocumentManager.getInstance(context).getSong().getChannels(); while (channels.hasNext()) { TGChannel c = channels.next(); if (c.getChannelId() == channelId) { selected = c; break; } }\n            if (selected != null) {
-                if (pendingKey != null) activity.getSharedPreferences(PREFS, 0).edit().putString(pendingKey, target.getAbsolutePath()).apply();
-                showPresetPicker(activity, null, selected, target);
-            }\n            else Toast.makeText(activity, "SoundFont importado a la biblioteca.", Toast.LENGTH_LONG).show();\n        } catch (Throwable error) { target.delete(); Toast.makeText(activity, "No se pudo importar el SF2: " + error.getMessage(), Toast.LENGTH_LONG).show(); }\n        activity.getSharedPreferences(PREFS, 0).edit().remove(PENDING).remove(PENDING_KEY).apply();\n        return true;\n    }\n}\n''')
-
-          # Add a per-track SoundFont button without changing the drawer structure.
-          adapter = core / "app/tuxguitar/android/drawer/main/TGMainDrawerTrackListAdapter.java"
-          data = read(adapter)
-          imports = ["android.widget.Button", "android.widget.LinearLayout", "android.view.Gravity", "app.tuxguitar.android.soundfont.MetalSoundFontLibrary"]
-          for name in imports:
-              line = "import " + name + ";"
-              if line not in data: data = data.replace("import android.widget.CheckedTextView;", "import android.widget.CheckedTextView;\n" + line, 1)
-          start = data.find("\t@Override\n\tpublic View getView(")
-          if start < 0: raise SystemExit("ERROR: getView del listado de pistas no encontrado")
-          brace = data.find("{", start); depth = 0; end = -1
-          for i in range(brace, len(data)):
-              if data[i] == "{": depth += 1
-              elif data[i] == "}":
-                  depth -= 1
-                  if depth == 0: end = i+1; break
-          if end < 0: raise SystemExit("ERROR: cierre de getView no encontrado")
-          method = '''\t@Override\n\tpublic View getView(int position, View convertView, ViewGroup parent) {\n\t\tfinal TGMainDrawerTrackListItem item = (TGMainDrawerTrackListItem) this.getItem(position);\n\t\tLinearLayout row = new LinearLayout(getMainDrawer().findActivity());\n\t\trow.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL);\n\t\tCheckedTextView checked = new CheckedTextView(getMainDrawer().findActivity(), null, android.R.attr.listChoiceIndicatorSingle);\n\t\tchecked.setText(item.getLabel()); checked.setChecked(Boolean.TRUE.equals(item.getSelected()));\n\t\tchecked.setGravity(Gravity.CENTER_VERTICAL); checked.setSingleLine(true);\n\t\tchecked.setPadding(12, 8, 4, 8); checked.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));\n\t\tchecked.setOnClickListener(getMainDrawer().getActionHandler().createGoToTrackAction(item.getTrack()));\n\t\tButton sound = new Button(getMainDrawer().findActivity()); sound.setText(MetalSoundFontLibrary.label(getMainDrawer().findActivity(), item.getTrack())); sound.setAllCaps(false); sound.setTextSize(10);\n\t\tsound.setOnClickListener(v -> MetalSoundFontLibrary.showPicker(getMainDrawer().findActivity(), item.getTrack()));\n\t\trow.addView(checked); row.addView(sound, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));\n\t\trow.setOnLongClickListener(getMainDrawer().getActionHandler().createGoToTrackWithSmartMenuAction(item.getTrack()));\n\t\treturn row;\n\t}'''
-          data = data[:start] + method + data[end:]
-          track_marker = "TGTrack track = tracks.next();"
-          if track_marker not in data: raise SystemExit("ERROR: no se encontró el recorrido de pistas")
-          data = data.replace(track_marker, track_marker + "\n\t\t\t\tMetalSoundFontLibrary.restore(getMainDrawer().findActivity(), track);", 1)
-          write(adapter, data)
-
-          # Intercept only our own document-picker request; the normal TuxGuitar result handler remains intact.
-          activity = core / "app/tuxguitar/android/activity/TGActivity.java"
-          data = read(activity)
-          imp = "import app.tuxguitar.android.soundfont.MetalSoundFontLibrary;"
-          if imp not in data: data = data.replace("import app.tuxguitar.android.R;", "import app.tuxguitar.android.R;\n" + imp, 1)
-          needle = '''\tpublic void onActivityResult(int requestCode, int resultCode, Intent data) {\n\t\tsuper.onActivityResult(requestCode, resultCode, data);\n\n\t\tthis.resultManager.onActivityResult(requestCode, resultCode, data);\n\t}'''
-          repl = '''\tpublic void onActivityResult(int requestCode, int resultCode, Intent data) {\n\t\tsuper.onActivityResult(requestCode, resultCode, data);\n\t\tif (MetalSoundFontLibrary.onActivityResult(this, requestCode, resultCode, data)) return;\n\t\tthis.resultManager.onActivityResult(requestCode, resultCode, data);\n\t}'''
-          if needle not in data: raise SystemExit("ERROR: onActivityResult de TGActivity no coincide")
-          write(activity, data.replace(needle, repl, 1))
-
-          print("Biblioteca SF2, asignación guardada en TGChannel y enrutamiento Gervill por canal añadidos.")
-          PYCODE
-
-      - name: Build MetalStudio APK
-        working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
-        run: gradle --no-daemon :apk:assembleDebug
-
-      - name: Prepare MetalStudio.apk
-        run: |
-          set -e
-          APK_DIR="tuxguitar-source/android/build-scripts/tuxguitar-android/apk/build/outputs/apk/debug"
-          APK=$(find "$APK_DIR" -maxdepth 1 -type f -name "tuxguitar-android-2.1.1-debug.apk" | head -n 1)
-          if [ -z "$APK" ]; then
-            echo "ERROR: no se encuentra el APK"
-            find "$APK_DIR" -type f
-            exit 1
-          fi
-          cp "$APK" MetalStudio.apk
-
-      - name: Upload MetalStudio
-        uses: actions/upload-artifact@v4
-        with:
-          name: MetalStudio
-          path: MetalStudio.apk
-          if-no-files-found: error
+    - name: Checkout MetalStudioAI
+      uses: actions/checkout@v4
+    - name: Checkout TuxGuitar original
+      uses: actions/checkout@v4
+      with:
+        repository: helge17/tuxguitar
+        ref: ccc370c79dede2922ff8c2d46a14b33c7218c50a
+        path: tuxguitar-source
+    - name: Set up JDK 17
+      uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '17'
+    - name: Set up Android SDK
+      uses: android-actions/setup-android@v4
+      with:
+        packages: platform-tools
+    - name: Install Android SDK 35
+      run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+    - name: Set up Gradle 8.9
+      uses: gradle/actions/setup-gradle@v4
+      with:
+        gradle-version: '8.9'
+    - name: Set independent MetalStudio package
+      run: "set -e\npython3 - <<'PY'\nfrom pathlib import Path\nimport re\ngradle = Path(\"tuxguitar-source/android/build-scripts/tuxguitar-android/apk/build.gradle\")\ndata = gradle.read_text(encoding=\"utf-8\")\ndata, n = re.subn(r'applicationId\\s+[\"\\']app\\.tuxguitar\\.android\\.application[\"\\']',\n                  'applicationId \"com.metalstudio.android\"', data, count=1)\nif n != 1:\n    raise SystemExit(\"ERROR: applicationId original no encontrado\")\ngradle.write_text(data, encoding=\"utf-8\")\nmanifest = Path(\"tuxguitar-source/android/build-scripts/tuxguitar-android/apk/src/main/AndroidManifest.xml\")\ndata = manifest.read_text(encoding=\"utf-8\")\ndata, n = re.subn(r'app\\.tuxguitar\\.android\\.assets\\.demo-songs',\n                  'com.metalstudio.android.assets.demo-songs', data)\nif n != 1:\n    raise SystemExit(\"ERROR: autoridad del proveedor no encontrada\")\nmanifest.write_text(data, encoding=\"utf-8\")\nPY\n"
+    - name: Configure persistent MetalStudio signing
+      env:
+        ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      run: "set -euo pipefail\nfor name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do\n  if [ -z \"${!name:-}\" ]; then\n    echo \"ERROR: falta el secreto de GitHub $name\"\n    exit 1\n  fi\ndone\nKEYSTORE=\"$RUNNER_TEMP/metalstudio-upload.jks\"\nprintf '%s' \"$ANDROID_KEYSTORE_BASE64\" | base64 --decode > \"$KEYSTORE\"\nkeytool -list -keystore \"$KEYSTORE\" -storepass \"$ANDROID_KEYSTORE_PASSWORD\" -alias \"$ANDROID_KEY_ALIAS\" >/dev/null\n{\n  echo \"ANDROID_KEYSTORE_PATH=$KEYSTORE\"\n  echo \"ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD\"\n  echo \"ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS\"\n  echo \"ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD\"\n} >> \"$GITHUB_ENV\"\n\npython3 - <<'PY'\nfrom pathlib import Path\nimport re\ngradle = Path(\"tuxguitar-source/android/build-scripts/tuxguitar-android/apk/build.gradle\")\ndata = gradle.read_text(encoding=\"utf-8\")\n\nversion = 'versionCode (26152300 + (System.getenv(\"GITHUB_RUN_NUMBER\"\
+        ) ?: \"1\").toInteger())'\ndata, count = re.subn(r'versionCode\\s+\\d+', version, data, count=1)\nif count != 1:\n    raise SystemExit(\"ERROR: no se pudo actualizar versionCode\")\n\nsigning = \"\"\"signingConfigs {\n\t\tstable {\n\t\t\tstoreFile file(System.getenv(\"ANDROID_KEYSTORE_PATH\"))\n\t\t\tstorePassword System.getenv(\"ANDROID_KEYSTORE_PASSWORD\")\n\t\t\tkeyAlias System.getenv(\"ANDROID_KEY_ALIAS\")\n\t\t\tkeyPassword System.getenv(\"ANDROID_KEY_PASSWORD\")\n\t\t}\n\t}\n\n\tbuildTypes {\n\t\tdebug {\n\t\t\tsigningConfig signingConfigs.stable\n\t\t}\n\t\trelease {\n\t\t\tzipAlignEnabled true\n\t\t\tsigningConfig signingConfigs.stable\n\t\t}\n\t}\"\"\"\ndata, count = re.subn(r'buildTypes\\s*\\{\\s*release\\s*\\{\\s*zipAlignEnabled\\s+true\\s*\\}\\s*\\}', signing, data, count=1)\nif count != 1:\n    raise SystemExit(\"ERROR: no se pudo configurar la firma estable\")\ngradle.write_text(data, encoding=\"utf-8\")\nprint(\"Firma persistente y versionCode incremental configurados.\"\
+        )\nPY\n"
+    - name: Apply MetalStudio branding
+      run: "set -e\ntest -f branding/metalstudio-icon.png || (echo \"Falta branding/metalstudio-icon.png\"; exit 1)\npython3 -m pip install --quiet Pillow\npython3 - <<'PY'\nfrom PIL import Image\nfrom pathlib import Path\nimport re\nres = Path(\"tuxguitar-source/android/TuxGuitar-android/res\")\nimage = Image.open(\"branding/metalstudio-icon.png\").convert(\"RGBA\")\nfor folder, size in {\"drawable-mdpi\":48,\"drawable-hdpi\":72,\"drawable-xhdpi\":96,\"drawable-xxhdpi\":144}.items():\n    target = res / folder\n    target.mkdir(parents=True, exist_ok=True)\n    image.resize((size,size), Image.Resampling.LANCZOS).save(target / \"ic_launcher.png\")\nstrings = res / \"values/strings.xml\"\ndata = strings.read_text(encoding=\"utf-8\")\ndata, n = re.subn(r'(<string\\s+name=\"app_name\"\\s*>).*?(</string>)',\n                  r'\\1MetalStudio\\2', data, count=1)\nif n != 1:\n    raise SystemExit(\"ERROR: no se pudo cambiar el nombre\")\nstrings.write_text(data, encoding=\"utf-8\")\nPY\n"
+    - name: Build three-row MetalStudio interface
+      run: "set -e\npython3 - <<'PYCODE'\nfrom pathlib import Path\nimport re\nroot = Path(\"tuxguitar-source/android/TuxGuitar-android\")\n\n# Two custom rows inside the main editor: quick actions and scrollable menus.\nlayout = root / \"res/layout/view_main.xml\"\nxml = layout.read_text(encoding=\"utf-8\")\nif \"main_access_bar\" not in xml:\n    access = '''    <LinearLayout\n        android:id=\"@+id/main_access_bar\"\n        android:layout_width=\"match_parent\"\n        android:layout_height=\"50dp\"\n        android:layout_below=\"@id/main_top\"\n        android:orientation=\"horizontal\"\n        android:gravity=\"center_vertical\"\n        android:paddingStart=\"6dp\"\n        android:paddingEnd=\"6dp\"\n        android:background=\"#111216\" />\n'''\n    commands = '''    <HorizontalScrollView\n        android:id=\"@+id/main_command_bar\"\n        android:layout_width=\"match_parent\"\n        android:layout_height=\"46dp\"\n        android:layout_below=\"@id/main_access_bar\"\
+        \n        android:fillViewport=\"false\"\n        android:scrollbars=\"none\"\n        android:overScrollMode=\"never\"\n        android:background=\"#1A1B20\">\n        <LinearLayout\n            android:id=\"@+id/main_command_bar_content\"\n            android:layout_width=\"wrap_content\"\n            android:layout_height=\"match_parent\"\n            android:orientation=\"horizontal\"\n            android:gravity=\"center_vertical\"\n            android:paddingStart=\"5dp\"\n            android:paddingEnd=\"5dp\" />\n    </HorizontalScrollView>\n'''\n    anchor = re.search(r'<FrameLayout\\b(?=[^>]*android:id=\"@\\+id/main_bottom\")[^>]*>', xml, re.DOTALL)\n    if not anchor:\n        raise SystemExit(\"ERROR: no se encontró main_bottom en view_main.xml\")\n    xml = xml[:anchor.start()] + access + commands + xml[anchor.start():]\nbody = re.search(r'<FrameLayout\\b(?=[^>]*android:id=\"@\\+id/main_body\")[^>]*>', xml, re.DOTALL)\nif not body:\n    raise SystemExit(\"ERROR: no\
+        \ se encontró main_body en view_main.xml\")\ntag = body.group(0)\ntag = re.sub(r'android:layout_below=\"[^\"]+\"', '', tag)\ntag = tag[:-1] + ' android:layout_below=\"@id/main_command_bar\">'\nxml = xml[:body.start()] + tag + xml[body.end():]\nlayout.write_text(xml, encoding=\"utf-8\")\n\njava = root / \"src/app/tuxguitar/android/menu/controller/impl/fragment/TGMainMenu.java\"\ndata = java.read_text(encoding=\"utf-8\")\nimports = [\n    \"android.graphics.Color\", \"android.graphics.drawable.GradientDrawable\",\n    \"android.view.Gravity\", \"android.view.ViewGroup\", \"android.util.TypedValue\",\n    \"android.widget.Button\", \"android.widget.HorizontalScrollView\",\n    \"android.widget.ImageButton\", \"android.widget.LinearLayout\"\n]\nfor name in imports:\n    line = \"import \" + name + \";\"\n    if line not in data:\n        data = data.replace(\"import android.view.View;\", \"import android.view.View;\\n\" + line, 1)\nif \"private ImageButton metalStudioPlayButton;\" not\
+        \ in data:\n    data = data.replace(\"private TextView tempoDisplayItem;\",\n                        \"private TextView tempoDisplayItem;\\n\\tprivate ImageButton metalStudioPlayButton;\", 1)\n\n# Keep the original menu item listeners and tempo dialog, then build the visible rows.\nif \"this.initializeMetalStudioBars(menu);\" not in data:\n    data = data.replace(\"this.updateTempoDisplay();\", \"this.updateTempoDisplay();\\n\\t\\tthis.initializeMetalStudioBars(menu);\", 1)\ndata = data.replace(\"public void updateTempoDisplay() {\\n\\t\\tif (this.tempoDisplayItem == null) return;\", \"public void updateTempoDisplay() {\\n\\t\\tif (this.metalStudioPlayButton != null) {\\n\\t\\t\\tString playIcon = MidiPlayer.getInstance(this.context).isRunning() ? \\\"ic_pause_circle_outline_white_24dp\\\" : \\\"ic_play_circle_outline_white_24dp\\\";\\n\\t\\t\\tint playIconId = getActivity().getResources().getIdentifier(playIcon, \\\"drawable\\\", getActivity().getPackageName());\\n\\t\\t\\tif (playIconId\
+        \ != 0) this.metalStudioPlayButton.setImageResource(playIconId);\\n\\t\\t}\\n\\t\\tif (this.tempoDisplayItem == null) return;\", 1)\n\nmethods = r'''\nprivate int metalDp(float value) {\n    return (int)(value * getActivity().getResources().getDisplayMetrics().density + 0.5f);\n}\n\nprivate GradientDrawable metalBackground(int fill, int stroke) {\n    GradientDrawable shape = new GradientDrawable();\n    shape.setColor(fill);\n    shape.setCornerRadius(metalDp(10));\n    shape.setStroke(metalDp(1), stroke);\n    return shape;\n}\n\nprivate Button metalTextButton(String title, LinearLayout parent) {\n    Button button = new Button(getActivity());\n    button.setText(title);\n    button.setAllCaps(true);\n    button.setTextColor(Color.WHITE);\n    button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);\n    button.setMinHeight(0);\n    button.setMinimumHeight(metalDp(38));\n    button.setPadding(metalDp(12), 0, metalDp(12), 0);\n    button.setBackground(metalBackground(Color.rgb(31, 33,\
+        \ 39), Color.rgb(45, 190, 185)));\n    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(\n        ViewGroup.LayoutParams.WRAP_CONTENT, metalDp(38));\n    lp.setMargins(metalDp(3), 0, metalDp(3), 0);\n    parent.addView(button, lp);\n    return button;\n}\n\nprivate void metalOpenDrawerTab(int index) {\n    TGActivity activity = getActivity();\n    View drawerView = activity.findViewById(R.id.left_drawer);\n    View rootView = activity.findViewById(R.id.root_layout);\n    if (!(rootView instanceof androidx.drawerlayout.widget.DrawerLayout) || drawerView == null) return;\n    View tabView = drawerView.findViewById(R.id.main_drawer_tabHost);\n    if (tabView instanceof com.google.android.material.tabs.TabLayout) {\n        com.google.android.material.tabs.TabLayout tabs = (com.google.android.material.tabs.TabLayout) tabView;\n        if (tabs.getTabAt(index) != null) tabs.getTabAt(index).select();\n    }\n    androidx.drawerlayout.widget.DrawerLayout drawer =\n        (androidx.drawerlayout.widget.DrawerLayout)\
+        \ rootView;\n    if (!drawer.isDrawerOpen(drawerView)) drawer.openDrawer(drawerView);\n}\n\nprivate void addMetalCommand(LinearLayout bar, Menu menu, int itemId, TGMenuController controller) {\n    android.view.MenuItem item = menu.findItem(itemId);\n    if (item == null) throw new IllegalStateException(\"No se encontró el comando \" + itemId);\n    String title = String.valueOf(item.getTitle());\n    item.setVisible(false);\n    Button button = new Button(getActivity());\n    button.setText(title + \"  ▾\");\n    button.setAllCaps(false);\n    button.setTextColor(Color.rgb(238, 240, 244));\n    button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);\n    button.setMinHeight(0);\n    button.setMinimumHeight(metalDp(36));\n    button.setPadding(metalDp(11), 0, metalDp(11), 0);\n    button.setBackground(metalBackground(Color.rgb(34, 36, 43), Color.rgb(65, 75, 86)));\n    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(\n        ViewGroup.LayoutParams.WRAP_CONTENT, metalDp(36));\n\
+        \    lp.setMargins(metalDp(3), metalDp(4), metalDp(3), metalDp(4));\n    button.setLayoutParams(lp);\n    button.setOnClickListener(createContextMenuActionProcessor(controller));\n    bar.addView(button);\n}\n\nprivate void initializeMetalStudioBars(Menu menu) {\n    TGActivity activity = getActivity();\n    activity.getActionBarController().setDisplayHomeAsUpEnabled(false);\n    activity.getActionBarController().setDisplayShowTitleEnabled(true);\n    activity.getActionBarController().setTitle(\"MetalStudio\");\n\n    View accessView = activity.findViewById(R.id.main_access_bar);\n    View commandView = activity.findViewById(R.id.main_command_bar_content);\n    if (!(accessView instanceof LinearLayout) || !(commandView instanceof LinearLayout)) {\n        throw new IllegalStateException(\"No se encontraron las dos barras de MetalStudio.\");\n    }\n    LinearLayout access = (LinearLayout) accessView;\n    LinearLayout commands = (LinearLayout) commandView;\n    access.removeAllViews();\n\
+        \    commands.removeAllViews();\n\n    menu.findItem(R.id.action_tab_keyboard_toggle).setVisible(false);\n    menu.findItem(R.id.action_transport_play).setVisible(false);\n    menu.findItem(R.id.action_tempo_display).setVisible(false);\n\n    Button archive = metalTextButton(\"ARCHIVO\", access);\n    archive.setOnClickListener(new View.OnClickListener() {\n        @Override public void onClick(View view) { metalOpenDrawerTab(0); }\n    });\n    Button tracks = metalTextButton(\"PISTAS\", access);\n    tracks.setOnClickListener(new View.OnClickListener() {\n        @Override public void onClick(View view) { metalOpenDrawerTab(1); }\n    });\n\n    ImageButton pencil = new ImageButton(activity);\n    pencil.setImageResource(R.drawable.ic_edit_white_24dp);\n    pencil.setContentDescription(\"Mostrar teclado de edición\");\n    pencil.setScaleType(android.widget.ImageView.ScaleType.CENTER);\n    pencil.setBackground(metalBackground(Color.rgb(31, 33, 39), Color.rgb(65, 75, 86)));\n \
+        \   pencil.setOnClickListener(new View.OnClickListener() {\n        @Override public void onClick(View view) { createActionProcessor(TGToggleTabKeyboardAction.NAME).process(); }\n    });\n    LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(metalDp(42), metalDp(38));\n    iconLp.setMargins(metalDp(3), 0, metalDp(3), 0);\n    access.addView(pencil, iconLp);\n\n    metalStudioPlayButton = new ImageButton(activity);\n    metalStudioPlayButton.setImageResource(R.drawable.ic_play_circle_outline_white_24dp);\n    metalStudioPlayButton.setContentDescription(\"Reproducir o detener\");\n    metalStudioPlayButton.setScaleType(android.widget.ImageView.ScaleType.CENTER);\n    metalStudioPlayButton.setBackground(metalBackground(Color.rgb(31, 33, 39), Color.rgb(65, 75, 86)));\n    metalStudioPlayButton.setOnClickListener(new View.OnClickListener() {\n        @Override public void onClick(View view) { createActionProcessor(TGTransportPlayAction.NAME).process(); }\n    });\n    access.addView(metalStudioPlayButton,\
+        \ iconLp);\n\n    if (this.tempoDisplayItem != null) {\n        ViewGroup oldParent = (ViewGroup) this.tempoDisplayItem.getParent();\n        if (oldParent != null) oldParent.removeView(this.tempoDisplayItem);\n        this.tempoDisplayItem.setTextColor(Color.WHITE);\n        this.tempoDisplayItem.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);\n        this.tempoDisplayItem.setGravity(Gravity.CENTER);\n        this.tempoDisplayItem.setPadding(metalDp(8), 0, metalDp(8), 0);\n        this.tempoDisplayItem.setBackground(metalBackground(Color.rgb(31, 33, 39), Color.rgb(45, 190, 185)));\n        access.addView(this.tempoDisplayItem, new LinearLayout.LayoutParams(\n            ViewGroup.LayoutParams.WRAP_CONTENT, metalDp(38)));\n    }\n\n    addMetalCommand(commands, menu, R.id.action_menu_edit, new TGEditMenu(activity));\n    addMetalCommand(commands, menu, R.id.action_menu_view, new TGViewMenu(activity));\n    addMetalCommand(commands, menu, R.id.action_menu_composition, new TGCompositionMenu(activity));\n\
+        \    addMetalCommand(commands, menu, R.id.action_menu_track, new TGTrackMenu(activity));\n    addMetalCommand(commands, menu, R.id.action_menu_measure, new TGMeasureMenu(activity));\n    addMetalCommand(commands, menu, R.id.action_menu_beat, new TGBeatMenu(activity));\n    addMetalCommand(commands, menu, R.id.action_menu_duration, new TGDurationMenu(activity));\n    addMetalCommand(commands, menu, R.id.action_menu_dynamic, new TGVelocityMenu(activity));\n    addMetalCommand(commands, menu, R.id.action_menu_effects, new TGEffectMenu(activity));\n    addMetalCommand(commands, menu, R.id.action_menu_transport, new TGTransportMenu(activity));\n    android.view.MenuItem settings = menu.findItem(R.id.action_menu_settings);\n    if (settings == null) throw new IllegalStateException(\"No se encontró Ajustes\");\n    settings.setVisible(false);\n    Button settingsButton = new Button(activity);\n    settingsButton.setText(String.valueOf(settings.getTitle()) + \"  ▾\");\n    settingsButton.setAllCaps(false);\n\
+        \    settingsButton.setTextColor(Color.rgb(238, 240, 244));\n    settingsButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);\n    settingsButton.setMinHeight(0);\n    settingsButton.setMinimumHeight(metalDp(36));\n    settingsButton.setPadding(metalDp(11), 0, metalDp(11), 0);\n    settingsButton.setBackground(metalBackground(Color.rgb(34, 36, 43), Color.rgb(65, 75, 86)));\n    LinearLayout.LayoutParams settingsLp = new LinearLayout.LayoutParams(\n        ViewGroup.LayoutParams.WRAP_CONTENT, metalDp(36));\n    settingsLp.setMargins(metalDp(3), metalDp(4), metalDp(3), metalDp(4));\n    settingsButton.setLayoutParams(settingsLp);\n    settingsButton.setOnClickListener(createFragmentActionProcessor(new TGPreferencesFragmentController()));\n    commands.addView(settingsButton);\n    this.updateTempoDisplay();\n}\n'''\nif \"private void initializeMetalStudioBars(Menu menu)\" not in data:\n    marker = \"\\tpublic void updateTempoDisplay()\"\n    if marker not in data:\n        raise SystemExit(\"\
+        ERROR: no se encontró el punto para insertar las barras en TGMainMenu.java\")\n    data = data.replace(marker, methods + \"\\n\" + marker, 1)\njava.write_text(data, encoding=\"utf-8\")\n\n# Keep the app title in the ActionBar and completely remove the drawer hamburger.\ndrawer = root / \"src/app/tuxguitar/android/drawer/TGDrawerManager.java\"\nsource = drawer.read_text(encoding=\"utf-8\")\nsource = source.replace(\"this.drawerToggle.setDrawerIndicatorEnabled(available);\",\n                        \"this.drawerToggle.setDrawerIndicatorEnabled(false);\", 1)\ndrawer.write_text(source, encoding=\"utf-8\")\n\n# Graphite / gunmetal palette with turquoise accents.\ncolors = root / \"res/values/colors.xml\"\ncolors.write_text('''<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n    <color name=\"darkestColor\">#0B0C0F</color>\n    <color name=\"darkColor\">#15171C</color>\n    <color name=\"mediumColor\">#252932</color>\n    <color name=\"lightColor\">#B8BEC8</color>\n    <color\
+        \ name=\"lightestColor\">#FFFFFF</color>\n    <color name=\"metalPrimary\">#17191F</color>\n    <color name=\"metalPrimaryDark\">#0B0C0F</color>\n    <color name=\"metalAccent\">#2DBEB9</color>\n</resources>\n''', encoding=\"utf-8\")\nstyles = root / \"res/values/styles.xml\"\nstyle = styles.read_text(encoding=\"utf-8\")\nanchor = '<style name=\"TGTheme\" parent=\"AppBaseTheme\">'\nif anchor in style and 'name=\"colorPrimary\"' not in style:\n    style = style.replace(anchor, anchor + '''\n        <item name=\"colorPrimary\">@color/metalPrimary</item>\n        <item name=\"colorPrimaryDark\">@color/metalPrimaryDark</item>\n        <item name=\"colorAccent\">@color/metalAccent</item>\n        <item name=\"android:colorAccent\">@color/metalAccent</item>''', 1)\nstyles.write_text(style, encoding=\"utf-8\")\nprint(\"Interfaz de tres barras creada: título, accesos rápidos y menús horizontales.\")\nPYCODE\n"
+    - name: Separate Archivo and Pistas panels
+      run: "set -e\npython3 - <<'PYCODE'\nfrom pathlib import Path\nimport re\n\nroot = Path(\"tuxguitar-source/android/TuxGuitar-android\")\n\n# Hide the original tab strip and let the two MetalStudio buttons\n# control which original drawer page is visible.\ndrawer_layout = root / \"res/layout/view_main_drawer.xml\"\nxml = drawer_layout.read_text(encoding=\"utf-8\")\ntab = re.search(\n    r'<com\\.google\\.android\\.material\\.tabs\\.TabLayout\\b(?=[^>]*android:id=\"@\\+id/main_drawer_tabHost\")[^>]*>',\n    xml, re.DOTALL\n)\nif not tab:\n    raise SystemExit(\"ERROR: no se encontró main_drawer_tabHost\")\ntag = tab.group(0)\nif 'android:visibility=\"gone\"' not in tag:\n    tag = tag[:-1] + ' android:visibility=\"gone\">'\n    xml = xml[:tab.start()] + tag + xml[tab.end():]\n\n# Fill the drawer vertically now that its tab strip is hidden.\ncontent = re.search(\n    r'<FrameLayout\\b(?=[^>]*android:id=\"@\\+id/main_drawer_tabContent\")[^>]*>',\n    xml, re.DOTALL\n)\nif not content:\n\
+        \    raise SystemExit(\"ERROR: no se encontró main_drawer_tabContent\")\ncontent_tag = content.group(0)\ncontent_tag = re.sub(r'\\s+android:layout_below=\"[^\"]+\"', '', content_tag)\nif 'android:layout_alignParentTop=' not in content_tag:\n    content_tag = content_tag[:-1] + ' android:layout_alignParentTop=\"true\">'\nxml = xml[:content.start()] + content_tag + xml[content.end():]\ndrawer_layout.write_text(xml, encoding=\"utf-8\")\n\n# Replace the complete Java method with brace matching. This avoids\n# fragile whitespace-sensitive substitutions.\njava = root / \"src/app/tuxguitar/android/menu/controller/impl/fragment/TGMainMenu.java\"\ndata = java.read_text(encoding=\"utf-8\")\nsignature = \"private void metalOpenDrawerTab(int index)\"\nmethod_start = data.find(signature)\nif method_start < 0:\n    raise SystemExit(\"ERROR: no se encontró metalOpenDrawerTab(int index)\")\nbrace = data.find(\"{\", method_start)\nif brace < 0:\n    raise SystemExit(\"ERROR: apertura del método no\
+        \ encontrada\")\ndepth = 0\nmethod_end = -1\nfor pos in range(brace, len(data)):\n    if data[pos] == \"{\":\n        depth += 1\n    elif data[pos] == \"}\":\n        depth -= 1\n        if depth == 0:\n            method_end = pos + 1\n            break\nif method_end < 0:\n    raise SystemExit(\"ERROR: cierre de metalOpenDrawerTab no encontrado\")\n\nreplacement = '''private void metalOpenDrawerTab(int index) {\n    if (index != 0 && index != 1) return;\n    TGActivity activity = getActivity();\n    View drawerView = activity.findViewById(R.id.left_drawer);\n    View rootView = activity.findViewById(R.id.root_layout);\n    if (drawerView == null || !(rootView instanceof androidx.drawerlayout.widget.DrawerLayout)) return;\n\n    View filePanel = drawerView.findViewById(R.id.main_drawer_file_tab);\n    View tracksPanel = drawerView.findViewById(R.id.main_drawer_track_tab);\n    if (filePanel == null || tracksPanel == null) {\n        throw new IllegalStateException(\"No se encontraron\
+        \ los paneles laterales Archivo y Pistas.\");\n    }\n\n    filePanel.setVisibility(index == 0 ? View.VISIBLE : View.GONE);\n    tracksPanel.setVisibility(index == 1 ? View.VISIBLE : View.GONE);\n\n    androidx.drawerlayout.widget.DrawerLayout drawer =\n        (androidx.drawerlayout.widget.DrawerLayout) rootView;\n    if (!drawer.isDrawerOpen(drawerView)) {\n        drawer.openDrawer(drawerView);\n    }\n}'''\ndata = data[:method_start] + replacement + data[method_end:]\njava.write_text(data, encoding=\"utf-8\")\nprint(\"Paneles laterales independientes configurados correctamente.\")\nPYCODE\n"
+    - name: Fix time signature changes
+      run: "set -e\npython3 - <<'PY'\nfrom pathlib import Path\npath = Path(\"tuxguitar-source/common/TuxGuitar-lib/src/main/java/app/tuxguitar/song/managers/TGSongManager.java\")\nsource = path.read_text(encoding=\"utf-8\")\nsignature = \"public void changeTimeSignature(TGSong song, TGMeasureHeader header,TGTimeSignature timeSignature,boolean toEnd)\"\nstart = source.find(signature)\nif start < 0:\n    raise SystemExit(\"ERROR: no se encontró changeTimeSignature()\")\nbrace = source.find(\"{\", start)\ndepth = 0\nend = -1\nfor i in range(brace, len(source)):\n    if source[i] == \"{\":\n        depth += 1\n    elif source[i] == \"}\":\n        depth -= 1\n        if depth == 0:\n            end = i + 1\n            break\nif end < 0:\n    raise SystemExit(\"ERROR: final del método no encontrado\")\nreplacement = '''public void changeTimeSignature(TGSong song, TGMeasureHeader header,TGTimeSignature timeSignature,boolean toEnd){\n        header.getTimeSignature().copyFrom(timeSignature);\n\
+        \        autoCompleteSilences(song, header);\n        if(toEnd){\n            List<TGMeasureHeader> measures = getMeasureHeadersBeforeEnd(song, header.getStart() + 1);\n            Iterator<TGMeasureHeader> it = measures.iterator();\n            while(it.hasNext()){\n                TGMeasureHeader nextHeader = it.next();\n                nextHeader.getTimeSignature().copyFrom(timeSignature);\n            }\n        }\n    }'''\nsource = source[:start] + replacement + source[end:]\npath.write_text(source, encoding=\"utf-8\")\nPY\n"
+    - name: Generate TuxGuitar plugin sources
+      working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
+      run: gradle --no-daemon :apk:generateSources
+    - name: Add real WAV and per-track WAV export
+      working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
+      run: "set -euo pipefail\nSRC=\"apk/build/generated/tuxguitar-android-apk-src/src\"\nSHARE=\"apk/build/generated/tuxguitar-android-apk-src/share/META-INF/services/app.tuxguitar.util.plugin.TGPlugin\"\nmkdir -p \"$SRC/app/tuxguitar/io/metalstudio/audio\"\n\n# Keep the custom plugins in the descriptor after Gradle regenerates it.\npython3 - <<'PYREG'\nfrom pathlib import Path\np = Path(\"apk/build.gradle\")\ns = p.read_text(encoding=\"utf-8\")\noriginal = 'file.text = files(fileNames).collect{it.getText()}.join(\\\"\\\\n\\\")'\nreplacement = '''file.text = files(fileNames).collect{it.getText()}.join(\\\"\\\\n\\\") + \\\"\\\\n\\\" +\n\\t\\\"app.tuxguitar.io.metalstudio.audio.MetalStudioWavPlugin\\\\n\\\" +\n\\t\\\"app.tuxguitar.io.metalstudio.audio.MetalStudioTracksPlugin\\\\n\\\"'''\nif \"app.tuxguitar.io.metalstudio.audio.MetalStudioWavPlugin\" not in s:\n    if original not in s:\n        raise SystemExit(\"No se encontró el registro de plugins en apk/build.gradle\")\n    s = s.replace(original,\
+        \ replacement, 1)\n    p.write_text(s, encoding=\"utf-8\")\nPYREG\n\n# Add offline-stream support to the existing Android Gervill synthesizer.\npython3 - <<'PY'\nfrom pathlib import Path\np = Path(\"../../TuxGuitar-android-gervill/src/app/tuxguitar/android/midi/port/gervill/MidiSynthesizerManager.java\")\ns = p.read_text(encoding=\"utf-8\")\nif \"openOfflineStream(AudioFormat format)\" not in s:\n    s = s.replace(\"import java.io.InputStream;\", \"import java.io.InputStream;\\nimport javax.sound.sampled.AudioFormat;\\nimport javax.sound.sampled.AudioInputStream;\\nimport javax.sound.midi.MidiUnavailableException;\")\n    marker = \"\\tpublic void open() {\"\n    method = '''\\tpublic AudioInputStream openOfflineStream(AudioFormat format) throws MidiUnavailableException {\n\\t\\tAudioInputStream stream = this.synth.openStream(format, null);\n\\t\\tthis.channels = this.synth.getChannels();\n\\t\\tthis.synthesizerLoaded = this.synth.isOpen();\n\\t\\treturn stream;\n\\t}\n\n'''\n  \
+        \  if marker not in s:\n        raise SystemExit(\"No se encontró el punto de inserción de Gervill\")\n    s = s.replace(marker, method + marker, 1)\n    p.write_text(s, encoding=\"utf-8\")\nPY\n\n# Permit loading an imported SF2 file by its private-storage path.\npython3 - <<'PYSF2'\nfrom pathlib import Path\np = Path(\"../../TuxGuitar-android-gervill/src/app/tuxguitar/android/midi/port/gervill/MidiSynthesizerManager.java\")\ns = p.read_text(encoding=\"utf-8\")\nif \"loadSoundbankResource(Patch patch)\" not in s:\n    if \"import java.io.File;\" not in s:\n        s = s.replace(\"import java.io.InputStream;\", \"import java.io.InputStream;\\nimport java.io.File;\")\n    start = s.find(\"\\tpublic Instrument findInstrument(Patch patch) {\")\n    end = s.find(\"\\n\\tpublic void loadInstrument(Patch patch)\", start)\n    if start < 0 or end < 0:\n        raise SystemExit(\"No se encontró findInstrument() de Gervill\")\n    replacement = '''\\tprivate Soundbank loadSoundbankResource(Patch\
+        \ patch) {\n\\t\\ttry {\n\\t\\t\\tFile file = new File(this.resource);\n\\t\\t\\tif (file.isFile() && file.canRead()) return MidiSystem.getSoundbank(file);\n\\t\\t\\tString name = this.resource + \"/instrument-\" + patch.getBank() + \"-\" + patch.getProgram() + \".sf2\";\n\\t\\t\\tInputStream input = TGResourceManager.getInstance(this.context).getResourceAsStream(name);\n\\t\\t\\tif (input == null) return null;\n\\t\\t\\ttry { return MidiSystem.getSoundbank(input); } finally { input.close(); }\n\\t\\t} catch (Throwable error) { error.printStackTrace(); return null; }\n\\t}\n\\tpublic Instrument findInstrument(Patch patch) {\n\\t\\tInstrument instrument = null;\n\\t\\ttry {\n\\t\\t\\tPatch selected = patch;\n\\t\\t\\tSoundbank bank = this.loadSoundbankResource(selected);\n\\t\\t\\tif (bank != null) instrument = bank.getInstrument(this.toModelPatch(selected));\n\\t\\t\\tif (instrument == null && !(new File(this.resource)).isFile()) {\n\\t\\t\\t\\tselected = this.toDefaultPatch(patch);\n\
+        \\t\\t\\t\\tif (selected.getBank() != patch.getBank() || selected.getProgram() != patch.getProgram()) {\n\\t\\t\\t\\t\\tbank = this.loadSoundbankResource(selected);\n\\t\\t\\t\\t\\tif (bank != null) instrument = bank.getInstrument(this.toModelPatch(selected));\n\\t\\t\\t\\t}\n\\t\\t\\t}\n\\t\\t\\tif (instrument != null) this.setInstrumentPatch(instrument, patch);\n\\t\\t} catch (Throwable error) { error.printStackTrace(); }\n\\t\\treturn instrument;\n\\t}\n'''\n    s = s[:start] + replacement + s[end:]\n    p.write_text(s, encoding=\"utf-8\")\nPYSF2\n\n# Route the per-track export through Android's folder picker (SAF).\npython3 - <<'PYSAF'\nfrom pathlib import Path\nroot = Path(\"../../TuxGuitar-android/src/app/tuxguitar/android/storage/saf\")\nprovider = root / \"TGSafProvider.java\"\ntext = provider.read_text(encoding=\"utf-8\")\nold = \"\"\"\tpublic void saveDocumentAs(TGFileFormat fileFormat) {\n\t\tIntent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);\"\"\"\nnew = \"\"\"\
+        \tpublic void saveDocumentAs(TGFileFormat fileFormat) {\n\t\tif (\"WAV por pistas\".equals(fileFormat.getName())) {\n\t\t\tIntent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);\n\t\t\tintent.putExtra(EXTRA_SHOW_ADVANCED, true);\n\t\t\tthis.getActionHandler().callStartActivityForResult(intent, new TGSafDirectorySaveHandler(this, fileFormat));\n\t\t\treturn;\n\t\t}\n\t\tIntent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);\"\"\"\nif \"TGSafDirectorySaveHandler\" not in text:\n    if old not in text: raise SystemExit(\"No se encontró saveDocumentAs en TGSafProvider\")\n    provider.write_text(text.replace(old, new, 1), encoding=\"utf-8\")\n\nhandler = root / \"TGSafActionHandler.java\"\ntext = handler.read_text(encoding=\"utf-8\")\nif \"callWriteDirectory\" not in text:\n    text = text.replace(\"import android.net.Uri;\", \"import android.net.Uri;\\nimport app.tuxguitar.io.metalstudio.audio.MetalStudioDirectoryOutputStream;\")\n    marker = \"\tpublic <T> void callChooserDialog(\"\
+        \n    method = \"\"\"\tpublic void callWriteDirectory(Uri treeUri, TGFileFormat fileFormat) {\n\t\tTGActionProcessor tgActionProcessor = this.createActionProcessor(TGWriteSongAction.NAME);\n\t\tTGActivity activity = TGActivityController.getInstance(this.context).getActivity();\n\t\tMetalStudioDirectoryOutputStream output = new MetalStudioDirectoryOutputStream(activity, treeUri);\n\t\ttgActionProcessor.setAttribute(TGWriteSongAction.ATTRIBUTE_OUTPUT_STREAM, output);\n\t\ttgActionProcessor.setAttribute(TGWriteSongAction.ATTRIBUTE_FORMAT, fileFormat);\n\t\ttgActionProcessor.process();\n\t}\n\n\"\"\"\n    if marker not in text: raise SystemExit(\"No se encontró punto de inserción en TGSafActionHandler\")\n    handler.write_text(text.replace(marker, method + marker, 1), encoding=\"utf-8\")\n\ngenerated = Path(\"../../TuxGuitar-android/src/app/tuxguitar/io/metalstudio/audio\")\ngenerated.mkdir(parents=True, exist_ok=True)\n(generated / \"MetalStudioDirectoryOutputStream.java\").write_text(r\"\
+        \"\"package app.tuxguitar.io.metalstudio.audio;\n\nimport android.app.Activity;\nimport android.net.Uri;\nimport android.provider.DocumentsContract;\nimport java.io.IOException;\nimport java.io.OutputStream;\n\npublic final class MetalStudioDirectoryOutputStream extends OutputStream {\n    private final Activity activity;\n    private final Uri parentDocument;\n\n    public MetalStudioDirectoryOutputStream(Activity activity, Uri treeUri) {\n        this.activity = activity;\n        this.parentDocument = DocumentsContract.buildDocumentUriUsingTree(\n            treeUri, DocumentsContract.getTreeDocumentId(treeUri));\n    }\n\n    public OutputStream createFile(String name) throws IOException {\n        try {\n            Uri fileUri = DocumentsContract.createDocument(\n                activity.getContentResolver(), parentDocument, \"audio/wav\", name);\n            if (fileUri == null) throw new IOException(\"Android no pudo crear el archivo \" + name);\n            OutputStream\
+        \ stream = activity.getContentResolver().openOutputStream(fileUri, \"w\");\n            if (stream == null) throw new IOException(\"No se pudo abrir el archivo \" + name);\n            return stream;\n        } catch (Exception error) {\n            if (error instanceof IOException) throw (IOException)error;\n            throw new IOException(\"No se pudo crear \" + name, error);\n        }\n    }\n\n    public void write(int value) throws IOException {\n        throw new IOException(\"Este flujo representa una carpeta, no un archivo WAV individual.\");\n    }\n}\n\"\"\", encoding=\"utf-8\")\n\nsaf_generated = Path(\"../../TuxGuitar-android/src/app/tuxguitar/android/storage/saf\")\nsaf_generated.mkdir(parents=True, exist_ok=True)\n(saf_generated / \"TGSafDirectorySaveHandler.java\").write_text(r\"\"\"package app.tuxguitar.android.storage.saf;\n\nimport android.app.Activity;\nimport android.content.Intent;\nimport android.net.Uri;\nimport app.tuxguitar.io.base.TGFileFormat;\n\npublic\
+        \ final class TGSafDirectorySaveHandler extends TGSafBaseHandler {\n    private final TGFileFormat fileFormat;\n    public TGSafDirectorySaveHandler(TGSafProvider provider, TGFileFormat fileFormat) {\n        super(provider);\n        this.fileFormat = fileFormat;\n    }\n    public void onActivityResult(int resultCode, Intent data) {\n        super.onActivityResult(resultCode, data);\n        if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {\n            Uri treeUri = data.getData();\n            try {\n                int flags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);\n                if (flags != 0) getProvider().getActivity().getContentResolver().takePersistableUriPermission(treeUri, flags);\n            } catch (Throwable ignored) { }\n            getProvider().getActionHandler().callWriteDirectory(treeUri, fileFormat);\n        }\n    }\n}\n\"\"\", encoding=\"utf-8\")\nPYSAF\n\ncat\
+        \ > \"$SRC/app/tuxguitar/io/metalstudio/audio/MetalStudioMidiSequence.java\" <<'JAVA'\npackage app.tuxguitar.io.metalstudio.audio;\n\nimport java.util.ArrayList;\nimport java.util.List;\nimport javax.sound.midi.InvalidMidiDataException;\nimport javax.sound.midi.MetaMessage;\nimport javax.sound.midi.MidiMessage;\nimport javax.sound.midi.ShortMessage;\nimport app.tuxguitar.player.base.MidiSequenceHandler;\nimport app.tuxguitar.song.models.TGTimeSignature;\n\nfinal class MetalStudioMidiSequence extends MidiSequenceHandler {\n    static final class Event {\n        final long tick;\n        final int track;\n        final MidiMessage message;\n        Event(long tick, int track, MidiMessage message) {\n            this.tick = Math.max(0L, tick);\n            this.track = track;\n            this.message = message;\n        }\n    }\n\n    private final List<Event> events = new ArrayList<Event>();\n    private final int selectedTrack;\n    private final int resolution;\n\n    MetalStudioMidiSequence(int\
+        \ trackCount, int resolution, int selectedTrack) {\n        super(trackCount);\n        this.selectedTrack = selectedTrack;\n        this.resolution = Math.max(1, resolution);\n    }\n\n    private boolean acceptsTrack(int track) {\n        return this.selectedTrack < 0 || track == this.selectedTrack;\n    }\n\n    List<Event> getEvents() { return this.events; }\n    int getResolution() { return this.resolution; }\n\n    private void addShort(int track, int command, int channel, int a, int b, long tick) {\n        if (!acceptsTrack(track)) return;\n        try {\n            ShortMessage message = new ShortMessage();\n            message.setMessage(command, channel & 15, a & 127, b & 127);\n            this.events.add(new Event(tick, track, message));\n        } catch (InvalidMidiDataException e) {\n            throw new IllegalArgumentException(e);\n        }\n    }\n\n    private void addMeta(int track, int type, byte[] data, long tick) {\n        try {\n            MetaMessage\
+        \ message = new MetaMessage();\n            message.setMessage(type, data, data.length);\n            this.events.add(new Event(tick, track, message));\n        } catch (InvalidMidiDataException e) {\n            throw new IllegalArgumentException(e);\n        }\n    }\n\n    public void addNoteOn(long tick, int track, int channel, int note, int velocity, int voice, boolean bendMode) {\n        addShort(track, ShortMessage.NOTE_ON, channel, note, velocity, tick);\n    }\n    public void addNoteOff(long tick, int track, int channel, int note, int velocity, int voice, boolean bendMode) {\n        addShort(track, ShortMessage.NOTE_OFF, channel, note, velocity, tick);\n    }\n    public void addPitchBend(long tick, int track, int channel, int value, int voice, boolean bendMode) {\n        int bend = Math.max(0, Math.min(16383, 8192 + ((value - 64) * 128)));\n        addShort(track, ShortMessage.PITCH_BEND, channel, bend & 127, (bend >> 7) & 127, tick);\n    }\n    public void addControlChange(long\
+        \ tick, int track, int channel, int controller, int value) {\n        addShort(track, ShortMessage.CONTROL_CHANGE, channel, controller, value, tick);\n    }\n    public void addProgramChange(long tick, int track, int channel, int instrument) {\n        if (!acceptsTrack(track)) return;\n        try {\n            ShortMessage message = new ShortMessage();\n            message.setMessage(ShortMessage.PROGRAM_CHANGE, channel & 15, instrument & 127, 0);\n            this.events.add(new Event(tick, track, message));\n        } catch (InvalidMidiDataException e) { throw new IllegalArgumentException(e); }\n    }\n    public void addTempoInUSQ(long tick, int track, int usq) {\n        int value = Math.max(1, usq);\n        addMeta(0, 0x51, new byte[]{(byte)(value >> 16), (byte)(value >> 8), (byte)value}, tick);\n    }\n    public void addTrackName(long tick, int track, String name) {\n        if (!acceptsTrack(track)) return;\n        byte[] data = (name == null ? \"Pista\" : name).getBytes(java.nio.charset.StandardCharsets.UTF_8);\n\
+        \        addMeta(track, 0x03, data, tick);\n    }\n    public void addTimeSignature(long tick, int track, TGTimeSignature signature) { }\n    public void notifyFinish() { }\n}\nJAVA\n\ncat > \"$SRC/app/tuxguitar/io/metalstudio/audio/MetalStudioAudioSongWriter.java\" <<'JAVA'\npackage app.tuxguitar.io.metalstudio.audio;\n\nimport java.io.OutputStream;\nimport java.util.ArrayList;\nimport java.util.Collections;\nimport java.util.Comparator;\nimport java.util.Iterator;\nimport java.util.List;\nimport javax.sound.midi.MetaMessage;\nimport javax.sound.midi.MidiMessage;\nimport javax.sound.midi.Patch;\nimport javax.sound.midi.Receiver;\nimport javax.sound.sampled.AudioFormat;\nimport javax.sound.sampled.AudioInputStream;\nimport app.tuxguitar.android.midi.port.gervill.MidiSettings;\nimport app.tuxguitar.android.midi.port.gervill.MidiSynthesizerManager;\nimport media.sound.AudioSynthesizer;\nimport app.tuxguitar.io.base.TGFileFormat;\nimport app.tuxguitar.io.base.TGFileFormatException;\n\
+        import app.tuxguitar.io.base.TGSongWriter;\nimport app.tuxguitar.io.base.TGSongWriterHandle;\nimport app.tuxguitar.player.base.MidiSequenceParser;\nimport app.tuxguitar.song.managers.TGSongManager;\nimport app.tuxguitar.song.models.TGChannel;\nimport app.tuxguitar.song.models.TGTrack;\nimport app.tuxguitar.song.models.TGSong;\nimport app.tuxguitar.song.models.TGDuration;\nimport app.tuxguitar.util.TGContext;\n\npublic final class MetalStudioAudioSongWriter implements TGSongWriter {\n    public static final TGFileFormat WAV_FORMAT = new TGFileFormat(\"WAV - canción completa\", \"audio/wav\", new String[]{\"wav\"});\n    public static final TGFileFormat TRACKS_FORMAT = new TGFileFormat(\"WAV por pistas\", \"audio/wav\", new String[]{\"wav\"});\n    private static final AudioFormat AUDIO_FORMAT = new AudioFormat(44100.0f, 16, 2, true, false);\n    private final TGContext context;\n    private final boolean separateTracks;\n\n    MetalStudioAudioSongWriter(TGContext context, boolean\
+        \ separateTracks) {\n        this.context = context;\n        this.separateTracks = separateTracks;\n    }\n\n    public TGFileFormat getFileFormat() { return separateTracks ? TRACKS_FORMAT : WAV_FORMAT; }\n\n    public void write(TGSongWriterHandle handle) throws TGFileFormatException {\n        try {\n            TGSong song = handle.getSong();\n            if (song == null || song.countTracks() == 0) throw new IllegalStateException(\"La canción no contiene pistas.\");\n            if (!separateTracks) {\n                render(song, -1, handle.getOutputStream());\n                return;\n            }\n            MetalStudioDirectoryOutputStream directory = (MetalStudioDirectoryOutputStream)handle.getOutputStream();\n            for (int i = 0; i < song.countTracks(); i++) {\n                TGTrack track = song.getTrack(i);\n                String name = String.format(java.util.Locale.ROOT, \"%02d - %s.wav\", i + 1, safeName(track.getName()));\n                OutputStream\
+        \ file = directory.createFile(name);\n                try {\n                    render(song, i, file);\n                } finally {\n                    file.close();\n                }\n            }\n        } catch (Throwable error) {\n            throw new TGFileFormatException(error);\n        }\n    }\n\n    private String safeName(String value) {\n        String name = value == null ? \"Pista\" : value.replaceAll(\"[\\\\\\\\/:*?\\\"<>|]\", \"_\").trim();\n        return name.length() == 0 ? \"Pista\" : name;\n    }\n\n    private List<MetalStudioMidiSequence.Event> collectEvents(MetalStudioMidiSequence sequence) {\n        List<MetalStudioMidiSequence.Event> events = new ArrayList<MetalStudioMidiSequence.Event>(sequence.getEvents());\n        Collections.sort(events, new Comparator<MetalStudioMidiSequence.Event>() {\n            public int compare(MetalStudioMidiSequence.Event a, MetalStudioMidiSequence.Event b) {\n                return a.tick < b.tick ? -1 : (a.tick ==\
+        \ b.tick ? 0 : 1);\n            }\n        });\n        return events;\n    }\n\n    private int tempoFrom(MidiMessage message, int current) {\n        if (message instanceof MetaMessage && ((MetaMessage)message).getType() == 0x51) {\n            byte[] data = ((MetaMessage)message).getData();\n            if (data.length >= 3) {\n                int tempo = ((data[0] & 255) << 16) | ((data[1] & 255) << 8) | (data[2] & 255);\n                return tempo > 0 ? tempo : current;\n            }\n        }\n        return current;\n    }\n\n    private long sequenceDurationMicros(MetalStudioMidiSequence sequence, List<MetalStudioMidiSequence.Event> events) {\n        long elapsed = 0L;\n        long previousTick = 0L;\n        int tempo = 500000;\n        int resolution = sequence.getResolution();\n        int index = 0;\n        while (index < events.size()) {\n            long tick = events.get(index).tick;\n            elapsed += ((tick - previousTick) * (long)tempo) / resolution;\n\
+        \            int end = index;\n            while (end < events.size() && events.get(end).tick == tick) end++;\n            for (int i = index; i < end; i++) tempo = tempoFrom(events.get(i).message, tempo);\n            previousTick = tick;\n            index = end;\n        }\n        return elapsed;\n    }\n\n    private void scheduleMidiEvents(MetalStudioMidiSequence sequence, Receiver receiver) throws Exception {\n        List<MetalStudioMidiSequence.Event> events = collectEvents(sequence);\n        long elapsedMicros = 0L;\n        long previousTick = 0L;\n        int tempo = 500000;\n        int resolution = sequence.getResolution();\n        int index = 0;\n        while (index < events.size()) {\n            long tick = events.get(index).tick;\n            elapsedMicros += ((tick - previousTick) * (long)tempo) / resolution;\n            int end = index;\n            while (end < events.size() && events.get(end).tick == tick) end++;\n            for (int i = index; i < end;\
+        \ i++) {\n                MidiMessage message = events.get(i).message;\n                if (!(message instanceof MetaMessage)) {\n                    receiver.send(message, elapsedMicros);\n                }\n            }\n            for (int i = index; i < end; i++) tempo = tempoFrom(events.get(i).message, tempo);\n            previousTick = tick;\n            index = end;\n        }\n    }\n\n    private void putIntLE(OutputStream out, long value) throws Exception {\n        out.write((int)value & 255);\n        out.write((int)(value >> 8) & 255);\n        out.write((int)(value >> 16) & 255);\n        out.write((int)(value >> 24) & 255);\n    }\n\n    private void writeWav(AudioInputStream audio, long frames, OutputStream output) throws Exception {\n        long dataLength = frames * AUDIO_FORMAT.getFrameSize();\n        if (dataLength > 0x7ffff000L) throw new IllegalStateException(\"La exportación WAV supera el límite de tamaño RIFF.\");\n        output.write(new byte[]{'R','I','F','F'});\n\
+        \        putIntLE(output, 36L + dataLength);\n        output.write(new byte[]{'W','A','V','E','f','m','t',' '});\n        putIntLE(output, 16);\n        output.write(1); output.write(0);\n        output.write(2); output.write(0);\n        putIntLE(output, 44100);\n        putIntLE(output, 44100L * AUDIO_FORMAT.getFrameSize());\n        output.write(AUDIO_FORMAT.getFrameSize()); output.write(0);\n        output.write(16); output.write(0);\n        output.write(new byte[]{'d','a','t','a'});\n        putIntLE(output, dataLength);\n        byte[] buffer = new byte[16384];\n        long remaining = dataLength;\n        while (remaining > 0) {\n            int wanted = (int)Math.min((long)buffer.length, remaining);\n            int count = audio.read(buffer, 0, wanted);\n            if (count < 0) throw new IllegalStateException(\"El sintetizador terminó antes de completar el WAV.\");\n            if (count == 0) continue;\n            output.write(buffer, 0, count);\n            remaining\
+        \ -= count;\n        }\n        output.flush();\n    }\n\n    private void render(TGSong song, int selectedTrack, OutputStream output) throws Exception {\n        boolean[] oldMute = new boolean[song.countTracks()];\n        boolean[] oldSolo = new boolean[song.countTracks()];\n        for (int i = 0; i < song.countTracks(); i++) {\n            TGTrack track = song.getTrack(i);\n            oldMute[i] = track.isMute();\n            oldSolo[i] = track.isSolo();\n            if (selectedTrack >= 0) {\n                track.setSolo(false);\n                track.setMute(i != selectedTrack);\n            }\n        }\n\n        MidiSynthesizerManager synthManager = null;\n        AudioInputStream audio = null;\n        Receiver receiver = null;\n        try {\n            MetalStudioMidiSequence handler = new MetalStudioMidiSequence(song.countTracks() + 1, (int)TGDuration.QUARTER_TIME, selectedTrack < 0 ? -1 : selectedTrack + 1);\n            int flags = (MidiSequenceParser.DEFAULT_EXPORT_FLAGS\
+        \ | MidiSequenceParser.ADD_BANK_SELECT)\n                & ~MidiSequenceParser.ADD_FIRST_TICK_MOVE;\n            new MidiSequenceParser(song, new TGSongManager(), flags).parse(handler);\n\n            MidiSettings settings = new MidiSettings(context);\n            String resource = settings.getSoundBankCount() > 0 ? settings.getSoundBankResource(0) : \"soundbank-lightweight\";\n            if (resource == null || resource.length() == 0) resource = \"soundbank-lightweight\";\n            synthManager = new MidiSynthesizerManager(context, resource);\n            audio = synthManager.openOfflineStream(AUDIO_FORMAT);\n\n            Iterator<TGChannel> channels = song.getChannels();\n            while (channels.hasNext()) {\n                TGChannel channel = channels.next();\n                synthManager.loadInstrument(new Patch(channel.getBank(), channel.getProgram()));\n            }\n\n            AudioSynthesizer synth = (AudioSynthesizer)synthManager.getSynth();\n            receiver\
+        \ = synth.getReceiver();\n            List<MetalStudioMidiSequence.Event> events = collectEvents(handler);\n            long micros = sequenceDurationMicros(handler, events);\n            long frames = ((micros + 2000000L) * (long)AUDIO_FORMAT.getSampleRate()) / 1000000L;\n            scheduleMidiEvents(handler, receiver);\n            AudioInputStream bounded = new AudioInputStream(audio, AUDIO_FORMAT, frames);\n            writeWav(bounded, frames, output);\n        } finally {\n            if (receiver != null) try { receiver.close(); } catch (Throwable ignored) { }\n            if (audio != null) try { audio.close(); } catch (Throwable ignored) { }\n            if (synthManager != null) try { synthManager.close(); } catch (Throwable ignored) { }\n            for (int i = 0; i < song.countTracks(); i++) {\n                song.getTrack(i).setMute(oldMute[i]);\n                song.getTrack(i).setSolo(oldSolo[i]);\n            }\n        }\n    }\n}\n\nJAVA\n\ncat > \"$SRC/app/tuxguitar/io/metalstudio/audio/MetalStudioWavPlugin.java\"\
+        \ <<'JAVA'\npackage app.tuxguitar.io.metalstudio.audio;\nimport app.tuxguitar.io.base.TGSongWriter;\nimport app.tuxguitar.io.plugin.TGSongWriterPlugin;\nimport app.tuxguitar.util.TGContext;\nimport app.tuxguitar.util.plugin.TGPluginException;\npublic final class MetalStudioWavPlugin extends TGSongWriterPlugin {\n    public String getModuleId() { return \"metalstudio-wav-export\"; }\n    protected TGSongWriter createOutputStream(TGContext context) throws TGPluginException {\n        return new MetalStudioAudioSongWriter(context, false);\n    }\n}\nJAVA\n\ncat > \"$SRC/app/tuxguitar/io/metalstudio/audio/MetalStudioTracksPlugin.java\" <<'JAVA'\npackage app.tuxguitar.io.metalstudio.audio;\nimport app.tuxguitar.io.base.TGSongWriter;\nimport app.tuxguitar.io.plugin.TGSongWriterPlugin;\nimport app.tuxguitar.util.TGContext;\nimport app.tuxguitar.util.plugin.TGPluginException;\npublic final class MetalStudioTracksPlugin extends TGSongWriterPlugin {\n    public String getModuleId() { return\
+        \ \"metalstudio-tracks-wav-export\"; }\n    protected TGSongWriter createOutputStream(TGContext context) throws TGPluginException {\n        return new MetalStudioAudioSongWriter(context, true);\n    }\n}\nJAVA\n\necho \"Fuentes WAV preparadas; registro integrado en generateSources.\"\n"
+    - name: Add real per-channel SoundFont library and routing
+      run: "set -euo pipefail\npython3 - <<'PYCODE'\nfrom pathlib import Path\nimport re\n\nbase = Path(\"tuxguitar-source\")\ncore = base / \"android/TuxGuitar-android/src\"\ngm = base / \"common/TuxGuitar-gm-utils/src\"\ngervill = base / \"android/TuxGuitar-android-gervill/src\"\nres = base / \"android/TuxGuitar-android/res\"\n\ndef read(path):\n    p = Path(path)\n    if not p.exists():\n        raise SystemExit(\"ERROR: falta \" + str(p))\n    return p.read_text(encoding=\"utf-8\")\n\ndef write(path, data):\n    target = Path(path)\n    target.parent.mkdir(parents=True, exist_ok=True)\n    target.write_text(data, encoding=\"utf-8\")\n\n# A small optional capability keeps non-Gervill GMReceiver implementations compatible.\nsettings_interface = gm / \"app/tuxguitar/gm/port/GMReceiverSettings.java\"\nwrite(settings_interface, '''package app.tuxguitar.gm.port;\\n\\npublic interface GMReceiverSettings {\\n    void setSoundFont(String path);\\n}\\n''')\n\nproxy = gm / \"app/tuxguitar/gm/port/GMReceiverProxy.java\"\
+        \ndata = read(proxy)\ndata = data.replace(\"public class GMReceiverProxy implements GMReceiver {\", \"public class GMReceiverProxy implements GMReceiver, GMReceiverSettings {\")\nif \"public void setSoundFont(String path)\" not in data:\n    pos = data.rfind(\"}\")\n    data = data[:pos] + '''\\n\\tpublic void setSoundFont(String path) {\\n\\t\\tif (this.receiver instanceof GMReceiverSettings) {\\n\\t\\t\\t((GMReceiverSettings) this.receiver).setSoundFont(path);\\n\\t\\t}\\n\\t}\\n''' + data[pos:]\nwrite(proxy, data)\n\nchannel = gm / \"app/tuxguitar/gm/port/GMChannel.java\"\ndata = read(channel)\nmarker = 'public class GMChannel implements MidiChannel{'\nif marker not in data:\n    raise SystemExit(\"ERROR: GMChannel no coincide con la versión esperada\")\nroute_marker = \"this.route = new GMChannelRoute(channelId);\"\nif \"this.route.setChannel1(channelId);\" not in data:\n    if route_marker not in data: raise SystemExit(\"ERROR: constructor de GMChannel no coincide\")\n    data\
+        \ = data.replace(route_marker, route_marker + \"\\n\\t\\tthis.route.setChannel1(channelId);\\n\\t\\tthis.route.setChannel2(channelId);\", 1)\nneedle = '''\\tpublic void sendParameter(String key, String value) throws MidiPlayerException{\\n\\t\\tif( key.equals(GMChannelRoute.PARAMETER_GM_CHANNEL_1)) {'''\nrepl = '''\\tpublic void sendParameter(String key, String value) throws MidiPlayerException{\\n\\t\\tif (\"metalstudio.soundfont.path\".equals(key) && this.receiver instanceof GMReceiverSettings) {\\n\\t\\t\\t((GMReceiverSettings) this.receiver).setSoundFont(value);\\n\\t\\t}\\n\\t\\tif( key.equals(GMChannelRoute.PARAMETER_GM_CHANNEL_1)) {'''\nif needle not in data:\n    raise SystemExit(\"ERROR: no se encontró sendParameter de GMChannel\")\ndata = data.replace(needle, repl, 1)\nold_all_notes = \"\\tpublic void sendAllNotesOff() throws MidiPlayerException {\\n\\t\\tthis.receiver.sendAllNotesOff();\\n\\t}\"\nnew_all_notes = \"\\tpublic void sendAllNotesOff() throws MidiPlayerException\
+        \ {\\n\\t\\tthis.receiver.sendControlChange(this.route.getChannel1(), MidiControllers.ALL_NOTES_OFF, 0);\\n\\t\\tif (this.route.getChannel2() != this.route.getChannel1()) this.receiver.sendControlChange(this.route.getChannel2(), MidiControllers.ALL_NOTES_OFF, 0);\\n\\t}\"\nif old_all_notes not in data: raise SystemExit(\"ERROR: sendAllNotesOff de GMChannel no coincide\")\ndata = data.replace(old_all_notes, new_all_notes, 1)\nwrite(channel, data)\n\noutput_port = gm / \"app/tuxguitar/gm/port/GMOutputPort.java\"\ndata = read(output_port)\nneedle = '''\\tpublic abstract GMReceiver getReceiver() throws MidiPlayerException;\\n'''\nrepl = needle + '''\\n\\tpublic GMReceiver getReceiver(int channelId) throws MidiPlayerException {\\n\\t\\treturn this.getReceiver();\\n\\t}\\n'''\nif needle not in data:\n    raise SystemExit(\"ERROR: no se encontró getReceiver() en GMOutputPort\")\ndata = data.replace(needle, repl, 1)\nwrite(output_port, data)\n\nsynthesizer = gm / \"app/tuxguitar/gm/port/GMSynthesizer.java\"\
+        \ndata = read(synthesizer)\nold = 'channel = new GMChannel(channelId, this.router, this.outputPort.getReceiver());'\nnew = 'channel = new GMChannel(channelId, new GMChannelRouter(), this.outputPort.getReceiver(channelId));'\nif old not in data:\n    raise SystemExit(\"ERROR: no se encontró creación de GMChannel\")\nwrite(synthesizer, data.replace(old, new, 1))\n\n\n# If a selected SF2 lacks a requested bank/program, fall back to the configured bundled instrument.\nmanager = gervill / \"app/tuxguitar/android/midi/port/gervill/MidiSynthesizerManager.java\"\ndata = read(manager)\nif \"findBundledInstrument(Patch patch)\" not in data:\n    start = data.find(\"\\tpublic Instrument findInstrument(Patch patch) {\")\n    end = data.find(\"\\n\\tpublic void loadInstrument(Patch patch)\", start)\n    if start < 0 or end < 0: raise SystemExit(\"ERROR: findInstrument no encontrado para fallback SF2\")\n    replacement = \"\"\"\\tprivate Instrument findBundledInstrument(Patch patch) {\n\\t\\\
+        ttry {\n\\t\\t\\tString resource = new MidiSettings(this.context).getSoundBankResource(0);\n\\t\\t\\tif (resource == null || resource.length() == 0) return null;\n\\t\\t\\tPatch selected = patch;\n\\t\\t\\tString name = resource + \"/instrument-\" + selected.getBank() + \"-\" + selected.getProgram() + \".sf2\";\n\\t\\t\\tInputStream input = TGResourceManager.getInstance(this.context).getResourceAsStream(name);\n\\t\\t\\tif (input == null) {\n\\t\\t\\t\\tselected = this.toDefaultPatch(patch);\n\\t\\t\\t\\tname = resource + \"/instrument-\" + selected.getBank() + \"-\" + selected.getProgram() + \".sf2\";\n\\t\\t\\t\\tinput = TGResourceManager.getInstance(this.context).getResourceAsStream(name);\n\\t\\t\\t}\n\\t\\t\\tif (input == null) return null;\n\\t\\t\\tSoundbank bank;\n\\t\\t\\ttry { bank = MidiSystem.getSoundbank(input); } finally { input.close(); }\n\\t\\t\\treturn bank == null ? null : bank.getInstrument(this.toModelPatch(selected));\n\\t\\t} catch (Throwable error) { error.printStackTrace();\
+        \ return null; }\n\\t}\n\\tpublic Instrument findInstrument(Patch patch) {\n\\t\\tInstrument instrument = null;\n\\t\\ttry {\n\\t\\t\\tSoundbank bank = this.loadSoundbankResource(patch);\n\\t\\t\\tif (bank != null) instrument = bank.getInstrument(this.toModelPatch(patch));\n\\t\\t\\tif (instrument == null && new File(this.resource).isFile()) instrument = this.findBundledInstrument(patch);\n\\t\\t\\tif (instrument != null) this.setInstrumentPatch(instrument, patch);\n\\t\\t} catch (Throwable error) { error.printStackTrace(); }\n\\t\\treturn instrument;\n\\t}\n        \"\"\"\n    data = data[:start] + replacement + data[end:]\n    write(manager, data)\n\n# Soundbank-aware Gervill manager: imported SF2 is opened as a real Soundbank.\nmanager = gervill / \"app/tuxguitar/android/midi/port/gervill/MidiSynthesizerManager.java\"\ndata = read(manager)\n# The preceding WAV step already teaches findInstrument() to load an SF2\n# directly from a file path. Do not patch that method a second time:\
+        \ its\n# implementation is different from upstream and has no resourcePatch anchor.\nif \"loadSoundbankResource(Patch patch)\" not in data or \"public Instrument findInstrument(Patch patch)\" not in data:\n    raise SystemExit(\"ERROR: el cargador SF2 preparado en el paso WAV no está presente\")\n\n# Give every logical channel its own receiver and imported synth lifecycle.\nport = gervill / \"app/tuxguitar/android/midi/port/gervill/MidiOutputPortImpl.java\"\ndata = read(port)\ndata = data.replace(\"import app.tuxguitar.gm.port.GMReceiver;\", \"import app.tuxguitar.gm.port.GMReceiver;\\nimport app.tuxguitar.gm.port.GMReceiverSettings;\\nimport java.io.File;\\nimport java.util.HashMap;\\nimport java.util.Map;\")\ndata = data.replace(\"\\tprivate String soundBankName;\", \"\\tprivate String soundBankName;\\n\\tprivate final Map<Integer, TrackSoundFontReceiver> trackReceivers = new HashMap<Integer, TrackSoundFontReceiver>();\")\ndata = data.replace(\"\\tprivate final Map<Integer, TrackSoundFontReceiver>\
+        \ trackReceivers = new HashMap<Integer, TrackSoundFontReceiver>();\", \"\\tprivate final Map<Integer, TrackSoundFontReceiver> trackReceivers = new HashMap<Integer, TrackSoundFontReceiver>();\\n\\tprivate final Map<String, SharedSoundFontManager> soundFontManagers = new HashMap<String, SharedSoundFontManager>();\")\n# The default synth is owned by the port. Imported per-channel synths\n# are closed with their receiver when the port closes.\nneedle = '''\\tpublic GMReceiver getReceiver() {\\n\\t\\tif( this.synthManager != null ) {\\n\\t\\t\\treturn this.synthManager.getReceiver();\\n\\t\\t}\\n\\t\\treturn null;\\n\\t}\\n'''\nrepl = needle + '''\\n\\tpublic synchronized GMReceiver getReceiver(final int channelId) {\n    Integer key = Integer.valueOf(channelId);\n    TrackSoundFontReceiver receiver = this.trackReceivers.get(key);\n    if (receiver == null) { receiver = new TrackSoundFontReceiver(); this.trackReceivers.put(key, receiver); }\n    return receiver;\n}\n\nprivate static final\
+        \ class SharedSoundFontManager {\n    final MidiSynthesizerManager manager;\n    int references;\n    SharedSoundFontManager(MidiSynthesizerManager manager) { this.manager=manager; this.references=0; }\n}\n\nprivate synchronized MidiSynthesizerManager acquireSoundFontManager(String path) {\n    SharedSoundFontManager shared = this.soundFontManagers.get(path);\n    if (shared == null) {\n        MidiSynthesizerManager manager = new MidiSynthesizerManager(this.context, path);\n        manager.open();\n        shared = new SharedSoundFontManager(manager);\n        this.soundFontManagers.put(path, shared);\n    }\n    shared.references++;\n    return shared.manager;\n}\n\nprivate synchronized void releaseSoundFontManager(String path) {\n    if (path == null) return;\n    SharedSoundFontManager shared = this.soundFontManagers.get(path);\n    if (shared != null && --shared.references <= 0) { shared.manager.close(); this.soundFontManagers.remove(path); }\n}\n\nprivate final class TrackSoundFontReceiver\
+        \ implements GMReceiver, GMReceiverSettings {\n    private MidiSynthesizerManager selectedManager;\n    private String selectedPath;\n    public synchronized void setSoundFont(String path) {\n        if (path == null || path.length() == 0) path = null;\n        if ((path == null ? this.selectedPath == null : path.equals(this.selectedPath)) && (path == null || this.selectedManager != null)) return;\n        if (this.selectedManager != null) { releaseSoundFontManager(this.selectedPath); this.selectedManager = null; }\n        this.selectedPath = path;\n        if (path != null && new File(path).isFile()) {\n            try { this.selectedManager = acquireSoundFontManager(path); }\n            catch (Throwable error) { this.selectedManager = null; this.selectedPath = null; error.printStackTrace(); }\n        } else this.selectedPath = null;\n    }\n    private synchronized GMReceiver receiver() {\n        MidiSynthesizerManager manager = this.selectedManager != null ? this.selectedManager\
+        \ : synthManager;\n        return manager != null ? manager.getReceiver() : null;\n    }\n    public void sendAllNotesOff() throws MidiPlayerException { GMReceiver r=receiver(); if(r!=null) r.sendAllNotesOff(); }\n    public void sendNoteOn(int channel,int key,int velocity) throws MidiPlayerException { GMReceiver r=receiver(); if(r!=null) r.sendNoteOn(channel,key,velocity); }\n    public void sendNoteOff(int channel,int key,int velocity) throws MidiPlayerException { GMReceiver r=receiver(); if(r!=null) r.sendNoteOff(channel,key,velocity); }\n    public void sendProgramChange(int channel,int value) throws MidiPlayerException { GMReceiver r=receiver(); if(r!=null) r.sendProgramChange(channel,value); }\n    public void sendControlChange(int channel,int controller,int value) throws MidiPlayerException { GMReceiver r=receiver(); if(r!=null) r.sendControlChange(channel,controller,value); }\n    public void sendPitchBend(int channel,int value) throws MidiPlayerException { GMReceiver r=receiver();\
+        \ if(r!=null) r.sendPitchBend(channel,value); }\n    public synchronized void close() { if (this.selectedManager != null) { releaseSoundFontManager(this.selectedPath); this.selectedManager = null; this.selectedPath = null; } }\n\n}\n'''\nif needle not in data:\n    raise SystemExit(\"ERROR: getReceiver de MidiOutputPortImpl no coincide\")\ndata = data.replace(needle, repl, 1)\noldclose = \"\"\"\\tpublic void close(){\n\\t\\tif( this.synthManager != null ) {\n\\t\\t\\tthis.synthManager.close();\n\\t\\t}\n\\t}\n\"\"\"\nnewclose = \"\"\"\\tpublic void close(){\n        synchronized (this.trackReceivers) { for (TrackSoundFontReceiver receiver : this.trackReceivers.values()) receiver.close(); this.trackReceivers.clear(); }\n        synchronized (this.soundFontManagers) { for (SharedSoundFontManager shared : this.soundFontManagers.values()) shared.manager.close(); this.soundFontManagers.clear(); }\n\\t\\tif( this.synthManager != null ) { this.synthManager.close(); this.synthManager = null;\
+        \ }\n\\t}\n\"\"\"\nif oldclose not in data: raise SystemExit(\"ERROR: close() de MidiOutputPortImpl no coincide\")\ndata = data.replace(oldclose, newclose, 1)\noldopen = \"\"\"\\tpublic void open() {\n\\t\\tif( this.synthManager != null ) {\n\\t\\t\\tthis.synthManager.close();\n\\t\\t}\n\\t\\tthis.synthManager = new MidiSynthesizerManager(this.context, this.soundBankResource);\n\\t\\tthis.synthManager.open();\n\\t}\n\"\"\"\nnewopen = \"\"\"\\tpublic void open() {\n        synchronized (this.trackReceivers) { for (TrackSoundFontReceiver receiver : this.trackReceivers.values()) receiver.close(); this.trackReceivers.clear(); }\n        synchronized (this.soundFontManagers) { for (SharedSoundFontManager shared : this.soundFontManagers.values()) shared.manager.close(); this.soundFontManagers.clear(); }\n\\t\\tif( this.synthManager != null ) this.synthManager.close();\n\\t\\tthis.synthManager = new MidiSynthesizerManager(this.context, this.soundBankResource);\n\\t\\tthis.synthManager.open();\n\
+        \\t}\n\"\"\"\nif oldopen not in data: raise SystemExit(\"ERROR: open() de MidiOutputPortImpl no coincide\")\ndata = data.replace(oldopen, newopen, 1)\nwrite(port, data)\n\n\n# SoundFont library management lives in Settings > Preferences.\nprefs = res / \"xml/preferences_main.xml\"\ndata = read(prefs)\nif \"metalstudio.soundfonts.manage\" not in data:\n    marker = \"    </PreferenceCategory>\\n</PreferenceScreen>\"\n    addition = \"        <Preference\\n            android:key=\\\"metalstudio.soundfonts.manage\\\"\\n            android:title=\\\"SoundFonts\\\"\\n            android:summary=\\\"Importar o eliminar SoundFonts SF2\\\"\\n            app:iconSpaceReserved=\\\"false\\\"/>\\n    </PreferenceCategory>\\n</PreferenceScreen>\"\n    if marker not in data: raise SystemExit(\"ERROR: categoría de sonido no encontrada\")\n    data = data.replace(marker, addition, 1)\nwrite(prefs, data)\n\npreferences = core / \"app/tuxguitar/android/fragment/impl/TGPreferencesFragment.java\"\n\
+        data = read(preferences)\nif \"MetalSoundFontLibrary\" not in data:\n    data = data.replace(\"import app.tuxguitar.android.R;\", \"import app.tuxguitar.android.R;\\nimport app.tuxguitar.android.soundfont.MetalSoundFontLibrary;\")\n    marker = \"\\t\\tthis.createOutputPortPreferences();\"\n    addition = marker + \"\\n\\t\\tPreference soundFonts = this.findPreference(\\\"metalstudio.soundfonts.manage\\\");\\n\\t\\tsoundFonts.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() { public boolean onPreferenceClick(Preference preference) { MetalSoundFontLibrary.manage((TGActivity)getActivity()); return true; } });\"\n    if marker not in data: raise SystemExit(\"ERROR: createOutputPortPreferences no encontrado\")\n    data = data.replace(marker, addition, 1)\nwrite(preferences, data)\n\n# Library UI and project-persistent channel assignment.\nlibrary = core / \"app/tuxguitar/android/soundfont/MetalSoundFontLibrary.java\"\nwrite(library, '''package app.tuxguitar.android.soundfont;\\\
+        n\\nimport android.app.AlertDialog;\\nimport android.content.Intent;\\nimport android.database.Cursor;\\nimport android.net.Uri;\\nimport android.provider.OpenableColumns;\\nimport android.widget.Toast;\\n\\nimport app.tuxguitar.android.activity.TGActivity;\\nimport app.tuxguitar.document.TGDocumentManager;\\nimport app.tuxguitar.song.factory.TGFactory;\\nimport app.tuxguitar.song.models.TGChannel;\\nimport app.tuxguitar.song.models.TGChannelParameter;\\nimport app.tuxguitar.song.models.TGTrack;\\nimport app.tuxguitar.util.TGContext;\\n\\nimport java.io.File;\\nimport java.io.FileOutputStream;\\nimport java.io.InputStream;\\nimport java.util.ArrayList;\\nimport java.util.Iterator;\\nimport java.util.List;\\n\\npublic final class MetalSoundFontLibrary {\\n    private static final int REQUEST_IMPORT = 7418;\\n    private static final String PARAMETER = \"metalstudio.soundfont.path\";\\n    private static final String PREFS = \"metalstudio_soundfonts\";\\n    private static final String\
+        \ PENDING = \"pending_channel\";\\n    private static final String PENDING_KEY = \"pending_project_key\";\\n    private static final String PENDING_TRACK = \"pending_track_number\";\\n    private static final int REQUEST_IMPORT_LIBRARY = 7419;\\n    private MetalSoundFontLibrary() {}\\n\\n    private static File directory(TGActivity activity) {\\n        File dir = new File(activity.getFilesDir(), \"soundfonts\");\\n        if (!dir.exists()) dir.mkdirs();\\n        return dir;\\n    }\\n\\n    private static List<File> files(TGActivity activity) {\\n        List<File> result = new ArrayList<File>();\\n        File[] list = directory(activity).listFiles();\\n        if (list != null) for (File file : list) if (file.isFile() && file.getName().toLowerCase().endsWith(\".sf2\")) result.add(file);\\n        return result;\\n    }\\n\\n    private static TGChannel channel(TGTrack track) {\\n        if (track == null || track.getSong() == null) return null;\\n        Iterator<TGChannel>\
+        \ it = track.getSong().getChannels();\\n        while (it.hasNext()) { TGChannel ch = it.next(); if (ch.getChannelId() == track.getChannelId()) return ch; }\\n        return null;\\n    }\\n\\n    private static String assigned(TGChannel channel) {\\n        if (channel == null) return null;\\n        Iterator<TGChannelParameter> it = channel.getParameters();\\n        while (it.hasNext()) { TGChannelParameter p = it.next(); if (PARAMETER.equals(p.getKey())) return p.getValue(); }\\n        return null;\\n    }\\n\\n    private static void assign(TGChannel channel, String path) {\\n        if (channel == null) return;\\n        TGChannelParameter found = null;\\n        Iterator<TGChannelParameter> it = channel.getParameters();\\n        while (it.hasNext()) { TGChannelParameter p = it.next(); if (PARAMETER.equals(p.getKey())) { found = p; break; } }\\n        if (path == null) { if (found != null) { for (int i=channel.countParameters()-1;i>=0;i--) if (PARAMETER.equals(channel.getParameter(i).getKey()))\
+        \ channel.removeParameter(i); } return; }\\n        if (found == null) { found = new TGFactory().newChannelParameter(); found.setKey(PARAMETER); channel.addParameter(found); }\\n        found.setValue(path);\\n    }\\n\\n    private static String projectKey(TGTrack track) {\\n        if (track == null || track.getSong() == null) return null;\\n        app.tuxguitar.song.models.TGSong song = track.getSong();\\n        String raw = song.getName() + \"|\" + song.getArtist() + \"|\" + song.getAlbum() + \"|\" + song.getAuthor() + \"|\" + track.getNumber() + \"|\" + track.getName() + \"|\" + track.getChannelId();\\n        return \"assignment.\" + Integer.toHexString(raw.hashCode());\\n    }\\n\\n    public static void restore(TGActivity activity, TGTrack track) {\\n        TGChannel ch = channel(track); if (ch == null || assigned(ch) != null) return;\\n        String key = projectKey(track); if (key == null) return;\\n        String path = activity.getSharedPreferences(PREFS, 0).getString(key,\
+        \ null);\\n        if (path != null && new File(path).isFile()) assign(ch, path);\\n    }\\n\\n    private static void saveAssignment(TGActivity activity, TGTrack track, String path) {\\n        String key = projectKey(track); if (key == null) return;\\n        android.content.SharedPreferences.Editor editor = activity.getSharedPreferences(PREFS, 0).edit();\\n        if (path == null) editor.remove(key); else editor.putString(key, path);\\n        editor.apply();\\n    }\\n\\n    public static String label(TGActivity activity, TGTrack track) {\\n        restore(activity, track);\\n        TGChannel ch = channel(track); String path = assigned(ch);\\n        if (path == null || path.length() == 0) return \"SF2\";\\n        return new File(path).getName();\\n    }\\n\\n    public static void showPicker(final TGActivity activity, final TGTrack track, final Runnable onChanged) {\\n        final TGChannel ch = channel(track);\\n        if (ch == null) { Toast.makeText(activity, \"La pista\
+        \ no tiene un canal de instrumento asignado\", Toast.LENGTH_LONG).show(); return; }\\n        final List<File> soundfonts = files(activity);\\n        String[] labels = new String[soundfonts.size()+1];\\n        labels[0] = \"SoundFont predeterminado\";\\n        for (int i=0;i<soundfonts.size();i++) labels[i+1]=soundfonts.get(i).getName();\\n        new AlertDialog.Builder(activity).setTitle(\"SoundFont · \" + track.getName())\\n            .setItems(labels, (dialog, which) -> {\\n                if (which == 0) {\\n                    TGChannel target = independentChannel(activity, track, ch);\\n                    if (target == null) return;\\n                    assign(target, null); saveAssignment(activity, track, null);\\n                    if (onChanged != null) onChanged.run();\\n                    Toast.makeText(activity, \"SoundFont predeterminado seleccionado.\", Toast.LENGTH_SHORT).show();\\n                } else showPresetPicker(activity, track, ch, soundfonts.get(which-1),\
+        \ onChanged);\\n            }).setNegativeButton(\"Cancelar\", null).show();\\n    }\\n\\n    private static int u16(byte[] data, int offset) { return (data[offset] & 255) | ((data[offset+1] & 255) << 8); }\\n    private static long u32(byte[] data, int offset) { return ((long)data[offset] & 255) | (((long)data[offset+1] & 255) << 8) | (((long)data[offset+2] & 255) << 16) | (((long)data[offset+3] & 255) << 24); }\\n    private static String ascii(byte[] data, int offset, int length) { int end=offset; while(end<offset+length && data[end]!=0) end++; try { return new String(data, offset, end-offset, \"US-ASCII\").trim(); } catch(Exception e) { return \"\"; } }\\n\\n    private static final class Preset {\\n        final String name; final int bank; final int program;\\n        Preset(String name, int bank, int program) { this.name=name; this.bank=bank; this.program=program; }\\n        public String toString() { return \"Banco \" + bank + \" · Programa \" + program + \" — \" + name;\
+        \ }\\n    }\\n\\n    private static List<Preset> readPresets(File file) throws Exception {\\n        List<Preset> result = new ArrayList<Preset>();\\n        byte[] bytes = new byte[(int)file.length()]; InputStream input = new java.io.FileInputStream(file); int read=0; while(read<bytes.length) { int n=input.read(bytes, read, bytes.length-read); if(n<0) break; read+=n; } input.close();\\n        if(read<12 || !\"RIFF\".equals(ascii(bytes,0,4)) || !\"sfbk\".equals(ascii(bytes,8,4))) throw new IllegalArgumentException(\"El archivo no es un SoundFont SF2 válido\");\\n        int offset=12;\\n        while(offset+8<=read) { String id=ascii(bytes,offset,4); long size=u32(bytes,offset+4); int start=offset+8; long endLong=(long)start+size; if(endLong>read) break; int end=(int)endLong;\\n            if(\"LIST\".equals(id) && size>=4 && \"pdta\".equals(ascii(bytes,start,4))) {\\n                int sub=start+4; while(sub+8<=end) { String subId=ascii(bytes,sub,4); long subSize=u32(bytes,sub+4);\
+        \ int subStart=sub+8; long subEndLong=(long)subStart+subSize; if(subEndLong>end || subEndLong>read) break; int subEnd=(int)subEndLong;\\n                    if(\"phdr\".equals(subId)) { for(int p=subStart; p+38<=subEnd; p+=38) { String name=ascii(bytes,p,20); int program=u16(bytes,p+20); int bank=u16(bytes,p+22); if(!\"EOP\".equals(name) && name.length()>0) result.add(new Preset(name,bank,program)); } }\\n                    sub=subEnd+(int)(subSize & 1);\\n                }\\n            }\\n            offset=end+(int)(size & 1);\\n        }\\n        return result;\\n    }\\n\\n    private static TGChannel independentChannel(final TGActivity activity, final TGTrack track, final TGChannel current) {\\n        if (track == null || track.getSong() == null) return current;\\n        app.tuxguitar.song.models.TGSong song = track.getSong();\\n        int users = 0;\\n        Iterator<TGTrack> tracks = song.getTracks();\\n        while (tracks.hasNext()) if (tracks.next().getChannelId()\
+        \ == current.getChannelId()) users++;\\n        if (users <= 1) return current;\\n        boolean[] used = new boolean[16];\\n        Iterator<TGChannel> channels = song.getChannels();\\n        while (channels.hasNext()) { int id = channels.next().getChannelId(); if (id >= 0 && id < 16) used[id] = true; }\\n        int free = -1;\\n        for (int i=0;i<16;i++) if (!used[i]) { free=i; break; }\\n        if (free < 0) { Toast.makeText(activity, \"No hay un canal MIDI libre para separar esta pista (máximo 16).\", Toast.LENGTH_LONG).show(); return null; }\\n        TGChannel clone = current.clone(new TGFactory());\\n        clone.setChannelId(free); song.addChannel(clone); track.setChannelId(free);\\n        return clone;\\n    }\\n\\n    private static void showPresetPicker(final TGActivity activity, final TGTrack track, final TGChannel channel, final File file, final Runnable onChanged) {\\n        try {\\n            final List<Preset> presets=readPresets(file);\\n            if\
+        \ (presets.isEmpty()) throw new IllegalArgumentException(\"El SF2 no contiene presets legibles\");\\n            String[] labels=new String[presets.size()]; for (int i=0;i<presets.size();i++) labels[i]=presets.get(i).toString();\\n            new AlertDialog.Builder(activity).setTitle(\"Banco y preset · \" + (track != null ? track.getName() : file.getName())).setItems(labels, (dialog,which)->{\\n                TGChannel target = independentChannel(activity, track, channel);\\n                if (target == null) return;\\n                Preset preset=presets.get(which); assign(target,file.getAbsolutePath());\\n                if (track != null) saveAssignment(activity,track,file.getAbsolutePath());\\n                target.setBank((short)preset.bank); target.setProgram((short)preset.program);\\n                if (onChanged != null) onChanged.run();\\n                Toast.makeText(activity,\"SoundFont, banco y preset asignados a la pista. Guarda el proyecto.\",Toast.LENGTH_LONG).show();\\\
+        n            }).setNegativeButton(\"Cancelar\",null).show();\\n        } catch(Throwable error) { Toast.makeText(activity,\"No se pudieron leer los presets del SF2: \" + error.getMessage(),Toast.LENGTH_LONG).show(); }\\n    }\\n\\n    private static File importLibraryFile(TGActivity activity, Uri uri) throws Exception {\\n        String name = \"SoundFont-\" + System.currentTimeMillis() + \".sf2\";\\n        Cursor cursor = activity.getContentResolver().query(uri, null, null, null, null);\\n        if (cursor != null) { try { int index=cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME); if(index>=0 && cursor.moveToFirst()) { String candidate=cursor.getString(index); if(candidate!=null && candidate.toLowerCase().endsWith(\".sf2\")) name=candidate.replaceAll(\"[^A-Za-z0-9._-]\", \"_\"); } } finally { cursor.close(); } }\\n        File target = new File(directory(activity), name);\\n        if (target.exists()) { int dot=name.lastIndexOf('.'); String stem=dot>0?name.substring(0,dot):name;\
+        \ target=new File(directory(activity),stem+\"-\"+System.currentTimeMillis()+\".sf2\"); }\\n        InputStream in=activity.getContentResolver().openInputStream(uri); if(in==null) throw new IllegalStateException(\"No se pudo leer el archivo\");\\n        FileOutputStream out=null;\\n        try { byte[] header=new byte[12]; int count=0; while(count<12) { int n=in.read(header,count,12-count); if(n<0) break; count+=n; }\\n            if(count<12 || header[0]!='R' || header[1]!='I' || header[2]!='F' || header[3]!='F' || header[8]!='s' || header[9]!='f' || header[10]!='b' || header[11]!='k') throw new IllegalArgumentException(\"El archivo no es un SF2 válido\");\\n            out=new FileOutputStream(target); out.write(header,0,count); byte[] buffer=new byte[65536]; int n; while((n=in.read(buffer))>0) out.write(buffer,0,n); out.flush();\\n        } catch(Throwable error) { target.delete(); throw error; }\\n        finally { try { in.close(); } catch(Throwable ignored) {} if(out!=null)\
+        \ try { out.close(); } catch(Throwable ignored) {} }\\n        return target;\\n    }\\n\\n    public static void manage(final TGActivity activity) {\\n        String[] actions={\"Importar SoundFont (.sf2)\",\"Eliminar SoundFont\"};\\n        new AlertDialog.Builder(activity).setTitle(\"Biblioteca SoundFonts\").setItems(actions,(dialog,which)->{\\n            if(which==0) { Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT); intent.addCategory(Intent.CATEGORY_OPENABLE); intent.setType(\"*/*\"); intent.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{\"application/octet-stream\",\"audio/x-soundfont\",\"audio/sf2\"}); activity.startActivityForResult(intent,REQUEST_IMPORT_LIBRARY); }\\n            else { final List<File> list=files(activity); if(list.isEmpty()) { Toast.makeText(activity,\"No hay SoundFonts importados.\",Toast.LENGTH_SHORT).show(); return; }\\n                String[] names=new String[list.size()]; for(int i=0;i<list.size();i++) names[i]=list.get(i).getName();\\n   \
+        \             new AlertDialog.Builder(activity).setTitle(\"Eliminar SoundFont\").setItems(names,(d,w)->{ File file=list.get(w); new AlertDialog.Builder(activity).setTitle(\"Eliminar \"+file.getName()+\"?\").setMessage(\"Las pistas asignadas a este archivo dejarán de encontrarlo.\").setNegativeButton(\"Cancelar\",null).setPositiveButton(\"Eliminar\",(confirm,whichButton)->{ if(!file.delete()) Toast.makeText(activity,\"No se pudo eliminar.\",Toast.LENGTH_LONG).show(); }).show(); }).setNegativeButton(\"Cancelar\",null).show();\\n            }\\n        }).setNegativeButton(\"Cerrar\",null).show();\\n    }\\n\\n    public static boolean onActivityResult(TGActivity activity, int requestCode, int resultCode, Intent data) {\\n        if (requestCode != REQUEST_IMPORT && requestCode != REQUEST_IMPORT_LIBRARY) return false;\\n        if (resultCode != TGActivity.RESULT_OK || data == null || data.getData() == null) return true;\\n        if (requestCode == REQUEST_IMPORT_LIBRARY) {\\n    \
+        \        try { File imported=importLibraryFile(activity,data.getData()); Toast.makeText(activity,\"SoundFont importado: \"+imported.getName(),Toast.LENGTH_LONG).show(); }\\n            catch(Throwable error) { Toast.makeText(activity,\"No se pudo importar el SF2: \"+error.getMessage(),Toast.LENGTH_LONG).show(); }\\n            return true;\\n        }\\n        Uri uri = data.getData(); int channelId = activity.getSharedPreferences(PREFS, 0).getInt(PENDING, -1); String pendingKey = activity.getSharedPreferences(PREFS, 0).getString(PENDING_KEY, null); int pendingTrack = activity.getSharedPreferences(PREFS, 0).getInt(PENDING_TRACK, -1);\\n        if (channelId < 0) return true;\\n        String name = \"SoundFont-\" + System.currentTimeMillis() + \".sf2\";\\n        Cursor cursor = activity.getContentResolver().query(uri, null, null, null, null);\\n        if (cursor != null) { try { int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME); if (index >= 0 && cursor.moveToFirst())\
+        \ { String candidate = cursor.getString(index); if (candidate != null && candidate.toLowerCase().endsWith(\".sf2\")) name = candidate.replaceAll(\"[^A-Za-z0-9._-]\", \"_\"); } } finally { cursor.close(); } }\\n        File target = new File(directory(activity), name);\\n        if (target.exists()) { int dot = name.lastIndexOf('.'); String stem = dot > 0 ? name.substring(0, dot) : name; target = new File(directory(activity), stem + \"-\" + System.currentTimeMillis() + \".sf2\"); }\\n        try { InputStream in = activity.getContentResolver().openInputStream(uri); if (in == null) throw new IllegalStateException(\"No se pudo leer el archivo seleccionado\");\\n            byte[] header = new byte[12]; int headerLength = 0; while (headerLength < header.length) { int got = in.read(header, headerLength, header.length-headerLength); if (got < 0) break; headerLength += got; }\\n            if (headerLength < 12 || header[0] != 'R' || header[1] != 'I' || header[2] != 'F' || header[3] !=\
+        \ 'F' || header[8] != 's' || header[9] != 'f' || header[10] != 'b' || header[11] != 'k') { in.close(); throw new IllegalArgumentException(\"El archivo no parece ser un SoundFont SF2 válido\"); }\\n            FileOutputStream out = new FileOutputStream(target); out.write(header, 0, headerLength); byte[] buffer = new byte[65536]; int n; while ((n = in.read(buffer)) > 0) out.write(buffer, 0, n); in.close(); out.close();\\n            TGContext context = activity.findContext(); TGChannel selected = null; Iterator<TGChannel> channels = TGDocumentManager.getInstance(context).getSong().getChannels(); while (channels.hasNext()) { TGChannel c = channels.next(); if (c.getChannelId() == channelId) { selected = c; break; } }\\n            if (selected != null) {\\n                TGTrack selectedTrack = null;\\n                Iterator<TGTrack> tracks = TGDocumentManager.getInstance(context).getSong().getTracks();\\n                while (tracks.hasNext()) { TGTrack candidate=tracks.next();\
+        \ if(candidate.getNumber()==pendingTrack) { selectedTrack=candidate; break; } }\\n                if (pendingKey != null) activity.getSharedPreferences(PREFS, 0).edit().putString(pendingKey, target.getAbsolutePath()).apply();\\n                showPresetPicker(activity, selectedTrack, selected, target, null);\\n            } else Toast.makeText(activity, \"SoundFont importado a la biblioteca.\", Toast.LENGTH_LONG).show();\\n        } catch (Throwable error) { target.delete(); Toast.makeText(activity, \"No se pudo importar el SF2: \" + error.getMessage(), Toast.LENGTH_LONG).show(); }\\n        activity.getSharedPreferences(PREFS, 0).edit().remove(PENDING).remove(PENDING_KEY).remove(PENDING_TRACK).apply();\\n        return true;\\n    }\\n}\\n''')\n\n# La lista lateral Pistas permanece intacta.\n\n\n# SoundFont selection belongs in Pista > Instrumento, not in the Pistas drawer.\nlayout = res / \"layout/view_track_channel_dialog.xml\"\ndata = read(layout)\nif \"track_channel_dlg_soundfont_button\"\
+        \ not in data:\n    marker = \"            android:layout_gravity=\\\"fill_horizontal|center_vertical\\\" />\\n    </GridLayout>\"\n    button = \"            android:layout_gravity=\\\"fill_horizontal|center_vertical\\\" />\\n\\n        <Button\\n            android:id=\\\"@+id/track_channel_dlg_soundfont_button\\\"\\n            android:layout_width=\\\"wrap_content\\\"\\n            android:layout_height=\\\"wrap_content\\\"\\n            android:layout_columnSpan=\\\"2\\\"\\n            android:text=\\\"Elegir SoundFont y preset\\\" />\\n    </GridLayout>\"\n    if marker not in data: raise SystemExit(\"ERROR: selector de canal no encontrado en layout\")\n    data = data.replace(marker, button, 1)\nwrite(layout, data)\n\ndialog = core / \"app/tuxguitar/android/view/dialog/track/TGTrackChannelDialog.java\"\ndata = read(dialog)\nif \"MetalSoundFontLibrary\" not in data:\n    data = data.replace(\"import app.tuxguitar.android.R;\", \"import app.tuxguitar.android.R;\\nimport app.tuxguitar.android.activity.TGActivity;\\\
+        nimport app.tuxguitar.android.soundfont.MetalSoundFontLibrary;\")\n    marker = \"\\tpublic void onShowView() {\\n\\t\\tthis.fillTrackInstrument();\\n\\t}\"\n    replacement = \"\\tpublic void onShowView() {\\n\\t\\tthis.fillTrackInstrument();\\n        this.getView().findViewById(R.id.track_channel_dlg_soundfont_button).setOnClickListener(v -> MetalSoundFontLibrary.showPicker((TGActivity)getActivity(), this.track, new Runnable() { public void run() { TGTrackChannelDialog.this.fillTrackInstrument(); } }));\\n\\t}\"\n    if marker not in data: raise SystemExit(\"ERROR: onShowView no encontrado\")\n    data = data.replace(marker, replacement, 1)\nwrite(dialog, data)\n\n# Intercept only our own document-picker request; the normal TuxGuitar result handler remains intact.\nactivity = core / \"app/tuxguitar/android/activity/TGActivity.java\"\ndata = read(activity)\nimp = \"import app.tuxguitar.android.soundfont.MetalSoundFontLibrary;\"\nif imp not in data: data = data.replace(\"import\
+        \ app.tuxguitar.android.R;\", \"import app.tuxguitar.android.R;\\n\" + imp, 1)\nneedle = '''\\tpublic void onActivityResult(int requestCode, int resultCode, Intent data) {\\n\\t\\tsuper.onActivityResult(requestCode, resultCode, data);\\n\\n\\t\\tthis.resultManager.onActivityResult(requestCode, resultCode, data);\\n\\t}'''\nrepl = '''\\tpublic void onActivityResult(int requestCode, int resultCode, Intent data) {\\n\\t\\tsuper.onActivityResult(requestCode, resultCode, data);\\n\\t\\tif (MetalSoundFontLibrary.onActivityResult(this, requestCode, resultCode, data)) return;\\n\\t\\tthis.resultManager.onActivityResult(requestCode, resultCode, data);\\n\\t}'''\nif needle not in data: raise SystemExit(\"ERROR: onActivityResult de TGActivity no coincide\")\nwrite(activity, data.replace(needle, repl, 1))\n\nprint(\"SoundFonts: gestión en Preferencias, selector en Pista > Instrumento; lista Pistas intacta.\")\nPYCODE\n"
+    - name: Build MetalStudio APK
+      working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
+      run: gradle --no-daemon :apk:assembleDebug
+    - name: Prepare MetalStudio.apk
+      run: "set -e\nAPK_DIR=\"tuxguitar-source/android/build-scripts/tuxguitar-android/apk/build/outputs/apk/debug\"\nAPK=$(find \"$APK_DIR\" -maxdepth 1 -type f -name \"tuxguitar-android-2.1.1-debug.apk\" | head -n 1)\nif [ -z \"$APK\" ]; then\n  echo \"ERROR: no se encuentra el APK\"\n  find \"$APK_DIR\" -type f\n  exit 1\nfi\ncp \"$APK\" MetalStudio.apk\n"
+    - name: Upload MetalStudio
+      uses: actions/upload-artifact@v4
+      with:
+        name: MetalStudio
+        path: MetalStudio.apk
+        if-no-files-found: error
