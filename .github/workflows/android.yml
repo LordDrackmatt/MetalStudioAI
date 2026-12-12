@@ -1179,30 +1179,64 @@ jobs:
           # Soundbank-aware Gervill manager: imported SF2 is opened as a real Soundbank.
           manager = gervill / "app/tuxguitar/android/midi/port/gervill/MidiSynthesizerManager.java"
           data = read(manager)
-          data = data.replace("import java.io.InputStream;", "import java.io.InputStream;\nimport java.io.File;")
-          data = data.replace("\tprivate String resource;", "\tprivate String resource;\n\tprivate String soundbankFile;\n\tprivate Soundbank importedSoundbank;")
-          old = '''\tpublic MidiSynthesizerManager(TGContext context, String resource) {\n\t\tthis.context = context;\n\t\tthis.resource = resource;\n\t\tthis.synth = new SoftSynthesizer();\n\t\tthis.receiver = new MidiReceiverImpl(this);\n\t}'''
-          new = '''\tpublic MidiSynthesizerManager(TGContext context, String resource) {\n\t\tthis(context, resource, null);\n\t}\n\n\tpublic MidiSynthesizerManager(TGContext context, String resource, String soundbankFile) {\n\t\tthis.context = context;\n\t\tthis.resource = resource;\n\t\tthis.soundbankFile = soundbankFile;\n\t\tthis.synth = new SoftSynthesizer();\n\t\tthis.receiver = new MidiReceiverImpl(this);\n\t}'''
-          if old not in data:
-              raise SystemExit("ERROR: constructor de MidiSynthesizerManager no coincide")
-          data = data.replace(old, new, 1)
-          marker = "\t\t\tPatch resourcePatch = patch;"
-          injected = '''\t\t\tif (this.soundbankFile != null && new File(this.soundbankFile).isFile()) {\n\t\t\t\tif (this.importedSoundbank == null) {\n\t\t\t\t\tthis.importedSoundbank = MidiSystem.getSoundbank(new File(this.soundbankFile));\n\t\t\t\t}\n\t\t\t\tif (this.importedSoundbank != null) {\n\t\t\t\t\tinstrument = this.importedSoundbank.getInstrument(this.toModelPatch(patch));\n\t\t\t\t\tif (instrument == null && patch.getBank() != 0) {\n\t\t\t\t\t\tinstrument = this.importedSoundbank.getInstrument(new ModelPatch(0, patch.getProgram(), patch.getBank() == PERCUSSION_BANK));\n\t\t\t\t\t}\n\t\t\t\t\tif (instrument != null) this.setInstrumentPatch(instrument, patch);\n\t\t\t\t\treturn instrument;\n\t\t\t\t}\n\t\t\t}\n'''
-          if marker not in data:
-              raise SystemExit("ERROR: no se encontró el punto de carga de instrumentos SF2")
-          data = data.replace(marker, injected + marker, 1)
-          write(manager, data)
+          # The preceding WAV step already teaches findInstrument() to load an SF2
+          # directly from a file path. Do not patch that method a second time: its
+          # implementation is different from upstream and has no resourcePatch anchor.
+          if "loadSoundbankResource(Patch patch)" not in data or "public Instrument findInstrument(Patch patch)" not in data:
+              raise SystemExit("ERROR: el cargador SF2 preparado en el paso WAV no está presente")
 
-          # Route each logical channel through a receiver whose SoundFont is read from
-          # the channel's saved TGChannelParameter. Managers are shared by SF2 path.
+          # Give every logical channel its own receiver and imported synth lifecycle.
           port = gervill / "app/tuxguitar/android/midi/port/gervill/MidiOutputPortImpl.java"
           data = read(port)
-          data = data.replace("import app.tuxguitar.gm.port.GMReceiver;", "import app.tuxguitar.gm.port.GMReceiver;\nimport app.tuxguitar.gm.port.GMReceiverSettings;\nimport java.util.HashMap;\nimport java.util.Map;")
-          data = data.replace("\tprivate String soundBankName;", "\tprivate String soundBankName;\n\tprivate Map<String, MidiSynthesizerManager> soundfontManagers = new HashMap<String, MidiSynthesizerManager>();")
-          data = data.replace('''\tpublic void open() {\n\t\tif( this.synthManager != null ) {\n\t\t\tthis.synthManager.close();\n\t\t}\n\t\tthis.synthManager = new MidiSynthesizerManager(this.context, this.soundBankResource);\n\t\tthis.synthManager.open();\n\t}''', '''\tpublic void open() {\n\t\tif( this.synthManager != null ) this.synthManager.close();\n\t\tfor (MidiSynthesizerManager manager : this.soundfontManagers.values()) manager.close();\n\t\tthis.soundfontManagers.clear();\n\t\tthis.synthManager = new MidiSynthesizerManager(this.context, this.soundBankResource);\n\t\tthis.synthManager.open();\n\t}''')
-          data = data.replace('''\tpublic void close(){\n\t\tif( this.synthManager != null ) {\n\t\t\tthis.synthManager.close();\n\t\t}\n\t}''', '''\tpublic void close(){\n\t\tif( this.synthManager != null ) this.synthManager.close();\n\t\tfor (MidiSynthesizerManager manager : this.soundfontManagers.values()) manager.close();\n\t\tthis.soundfontManagers.clear();\n\t}''')
+          data = data.replace("import app.tuxguitar.gm.port.GMReceiver;", "import app.tuxguitar.gm.port.GMReceiver;\nimport app.tuxguitar.gm.port.GMReceiverSettings;\nimport java.io.File;\nimport java.util.HashMap;\nimport java.util.Map;")
+          data = data.replace("\tprivate String soundBankName;", "\tprivate String soundBankName;\n\tprivate final Map<Integer, TrackSoundFontReceiver> trackReceivers = new HashMap<Integer, TrackSoundFontReceiver>();")
+          close_marker = "\tpublic void close(){"
+          close_start = data.find(close_marker)
+          if close_start < 0: raise SystemExit("ERROR: no se encontró close() de MidiOutputPortImpl")
+          close_end = data.find("\n\t}", close_start)
+          if close_end < 0: raise SystemExit("ERROR: cierre de close() no encontrado")
+          close_body = data[close_start:close_end]
+          if "trackReceivers.values()" not in close_body:
+              data = data[:close_end] + "\n\t\tfor (TrackSoundFontReceiver receiver : this.trackReceivers.values()) receiver.close();\n\t\tthis.trackReceivers.clear();" + data[close_end:]
+          # The default synth is owned by the port. Imported per-channel synths
+          # are closed with their receiver when the port closes.
           needle = '''\tpublic GMReceiver getReceiver() {\n\t\tif( this.synthManager != null ) {\n\t\t\treturn this.synthManager.getReceiver();\n\t\t}\n\t\treturn null;\n\t}\n'''
-          repl = needle + '''\n\tpublic GMReceiver getReceiver(final int channelId) {\n\t\treturn new TrackSoundFontReceiver(channelId);\n\t}\n\n\tprivate synchronized MidiSynthesizerManager getManager(String path) {\n\t\tif (path == null || path.length() == 0) return this.synthManager;\n\t\tMidiSynthesizerManager manager = this.soundfontManagers.get(path);\n\t\tif (manager == null) {\n\t\t\tmanager = new MidiSynthesizerManager(this.context, this.soundBankResource, path);\n\t\t\tmanager.open();\n\t\t\tthis.soundfontManagers.put(path, manager);\n\t\t}\n\t\treturn manager;\n\t}\n\n\tprivate final class TrackSoundFontReceiver implements GMReceiver, GMReceiverSettings {\n\t\tprivate final int channelId;\n\t\tprivate String path;\n\t\tTrackSoundFontReceiver(int channelId) { this.channelId = channelId; }\n\t\tpublic void setSoundFont(String path) { this.path = path; }\n\t\tprivate GMReceiver receiver() {\n\t\t\tMidiSynthesizerManager manager = getManager(this.path);\n\t\t\treturn (manager != null ? manager.getReceiver() : null);\n\t\t}\n\t\tpublic void sendAllNotesOff() throws MidiPlayerException { GMReceiver r = receiver(); if (r != null) r.sendAllNotesOff(); }\n\t\tpublic void sendNoteOn(int channel, int key, int velocity) throws MidiPlayerException { GMReceiver r = receiver(); if (r != null) r.sendNoteOn(channel, key, velocity); }\n\t\tpublic void sendNoteOff(int channel, int key, int velocity) throws MidiPlayerException { GMReceiver r = receiver(); if (r != null) r.sendNoteOff(channel, key, velocity); }\n\t\tpublic void sendProgramChange(int channel, int value) throws MidiPlayerException { GMReceiver r = receiver(); if (r != null) r.sendProgramChange(channel, value); }\n\t\tpublic void sendControlChange(int channel, int controller, int value) throws MidiPlayerException { GMReceiver r = receiver(); if (r != null) r.sendControlChange(channel, controller, value); }\n\t\tpublic void sendPitchBend(int channel, int value) throws MidiPlayerException { GMReceiver r = receiver(); if (r != null) r.sendPitchBend(channel, value); }\n\t}\n'''
+          repl = needle + '''\n\tpublic synchronized GMReceiver getReceiver(final int channelId) {
+              Integer key = Integer.valueOf(channelId);
+              TrackSoundFontReceiver receiver = this.trackReceivers.get(key);
+              if (receiver == null) { receiver = new TrackSoundFontReceiver(); this.trackReceivers.put(key, receiver); }
+              return receiver;
+          }
+
+          private final class TrackSoundFontReceiver implements GMReceiver, GMReceiverSettings {
+              private MidiSynthesizerManager selectedManager;
+              private String selectedPath;
+              public synchronized void setSoundFont(String path) {
+                  if (path == null || path.length() == 0) path = null;
+                  if (path == null ? this.selectedPath == null : path.equals(this.selectedPath)) return;
+                  if (this.selectedManager != null) { this.selectedManager.close(); this.selectedManager = null; }
+                  this.selectedPath = path;
+                  if (path != null) {
+                      File file = new File(path);
+                      if (file.isFile()) {
+                          this.selectedManager = new MidiSynthesizerManager(context, path);
+                          this.selectedManager.open();
+                      }
+                  }
+              }
+              private synchronized GMReceiver receiver() {
+                  MidiSynthesizerManager manager = this.selectedManager != null ? this.selectedManager : synthManager;
+                  return manager != null ? manager.getReceiver() : null;
+              }
+              public void sendAllNotesOff() throws MidiPlayerException { GMReceiver r=receiver(); if(r!=null) r.sendAllNotesOff(); }
+              public void sendNoteOn(int channel,int key,int velocity) throws MidiPlayerException { GMReceiver r=receiver(); if(r!=null) r.sendNoteOn(channel,key,velocity); }
+              public void sendNoteOff(int channel,int key,int velocity) throws MidiPlayerException { GMReceiver r=receiver(); if(r!=null) r.sendNoteOff(channel,key,velocity); }
+              public void sendProgramChange(int channel,int value) throws MidiPlayerException { GMReceiver r=receiver(); if(r!=null) r.sendProgramChange(channel,value); }
+              public void sendControlChange(int channel,int controller,int value) throws MidiPlayerException { GMReceiver r=receiver(); if(r!=null) r.sendControlChange(channel,controller,value); }
+              public void sendPitchBend(int channel,int value) throws MidiPlayerException { GMReceiver r=receiver(); if(r!=null) r.sendPitchBend(channel,value); }
+              public synchronized void close() { if (this.selectedManager != null) { this.selectedManager.close(); this.selectedManager = null; } this.selectedPath = null; }
+          }
+          '''
           if needle not in data:
               raise SystemExit("ERROR: getReceiver de MidiOutputPortImpl no coincide")
           data = data.replace(needle, repl, 1)
@@ -1248,7 +1282,7 @@ jobs:
           if needle not in data: raise SystemExit("ERROR: onActivityResult de TGActivity no coincide")
           write(activity, data.replace(needle, repl, 1))
 
-          print("Biblioteca SF2, asignación guardada en TGChannel y enrutamiento Gervill por canal añadidos.")
+          print("Biblioteca SF2 y enrutamiento Gervill por canal preparados.")
           PYCODE
 
       - name: Build MetalStudio APK
