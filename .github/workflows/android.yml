@@ -63,6 +63,66 @@ jobs:
           manifest.write_text(data, encoding="utf-8")
           PY
 
+      - name: Configure persistent MetalStudio signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              echo "ERROR: falta el secreto de GitHub $name"
+              exit 1
+            fi
+          done
+          KEYSTORE="$RUNNER_TEMP/metalstudio-upload.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          keytool -list -keystore "$KEYSTORE" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null
+          {
+            echo "ANDROID_KEYSTORE_PATH=$KEYSTORE"
+            echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
+            echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS"
+            echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          gradle = Path("tuxguitar-source/android/build-scripts/tuxguitar-android/apk/build.gradle")
+          data = gradle.read_text(encoding="utf-8")
+
+          version = 'versionCode (26152300 + (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger())'
+          data, count = re.subn(r'versionCode\s+\d+', version, data, count=1)
+          if count != 1:
+              raise SystemExit("ERROR: no se pudo actualizar versionCode")
+
+          signing = """signingConfigs {
+          		stable {
+          			storeFile file(System.getenv("ANDROID_KEYSTORE_PATH"))
+          			storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+          			keyAlias System.getenv("ANDROID_KEY_ALIAS")
+          			keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+          		}
+          	}
+
+          	buildTypes {
+          		debug {
+          			signingConfig signingConfigs.stable
+          		}
+          		release {
+          			zipAlignEnabled true
+          			signingConfig signingConfigs.stable
+          		}
+          	}"""
+          data, count = re.subn(r'buildTypes\s*\{\s*release\s*\{\s*zipAlignEnabled\s+true\s*\}\s*\}', signing, data, count=1)
+          if count != 1:
+              raise SystemExit("ERROR: no se pudo configurar la firma estable")
+          gradle.write_text(data, encoding="utf-8")
+          print("Firma persistente y versionCode incremental configurados.")
+          PY
+
       - name: Apply MetalStudio branding
         run: |
           set -e
