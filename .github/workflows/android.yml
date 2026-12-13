@@ -140,7 +140,8 @@ jobs:
         ? \\\"ic_pause_circle_outline_white_24dp\\\" : \\\"ic_play_circle_outline_white_24dp\\\
         \";\\n\\t\\t\\tint playIconId = getActivity().getResources().getIdentifier(playIcon,
         \\\"drawable\\\", getActivity().getPackageName());\\n\\t\\t\\tif (playIconId
-        != 0) this.metalStudioPlayButton.setImageResource(playIconId);\\n\\t\\t}\\n\\t\\tif (this.tempoDisplayItem == null) return;\", 1)\n\nmethods = r'''\n\
+        != 0) this.metalStudioPlayButton.setImageResource(playIconId);\\n\\t\\t}\\
+        n\\t\\tif (this.tempoDisplayItem == null) return;\", 1)\n\nmethods = r'''\n\
         private int metalDp(float value) {\n    return (int)(value * getActivity().getResources().getDisplayMetrics().density
         + 0.5f);\n}\n\nprivate GradientDrawable metalBackground(int fill, int stroke)
         {\n    GradientDrawable shape = new GradientDrawable();\n    shape.setColor(fill);\n\
@@ -358,9 +359,7 @@ jobs:
         import java.io.InputStream;\\nimport javax.sound.sampled.AudioFormat;\\nimport
         javax.sound.sampled.AudioInputStream;\\nimport javax.sound.midi.MidiUnavailableException;\"\
         )\n    marker = \"\\tpublic void open() {\"\n    method = '''\\tpublic AudioInputStream
-        openOfflineStream(AudioFormat format) throws MidiUnavailableException {\n\\
-        t\\tAudioInputStream stream = this.synth.openStream(format, null);\n\\t\\\
-        tthis.channels = this.synth.getChannels();\n\\t\\tthis.synthesizerLoaded =
+        openOfflineStream(AudioFormat format) throws MidiUnavailableException {\n\\t\\tAudioInputStream stream = this.synth.openStream(format, null);\n\\t\\\tthis.channels = this.synth.getChannels();\n\\t\\tthis.synthesizerLoaded =
         this.synth.isOpen();\n\\t\\treturn stream;\n\\t}\n\n'''\n    if marker not
         in s:\n        raise SystemExit(\"No se encontró el punto de inserción de
         Gervill\")\n    s = s.replace(marker, method + marker, 1)\n    p.write_text(s,
@@ -373,8 +372,7 @@ jobs:
         )\n    end = s.find(\"\\n\\tpublic void loadInstrument(Patch patch)\", start)\n\
         \    if start < 0 or end < 0:\n        raise SystemExit(\"No se encontró findInstrument()
         de Gervill\")\n    replacement = '''\\tprivate Soundbank loadSoundbankResource(Patch
-        patch) {\n\\t\\ttry {\n\\t\\t\\tFile file = new File(this.resource);\n\\t\\
-        t\\tif (file.isFile() && file.canRead()) return MidiSystem.getSoundbank(file);\n\
+        patch) {\n\\t\\ttry {\n\\t\\t\\tFile file = new File(this.resource);\n\\t\\t\\tif (file.isFile() && file.canRead()) return MidiSystem.getSoundbank(file);\n\
         \\t\\t\\tString name = this.resource + \"/instrument-\" + patch.getBank()
         + \"-\" + patch.getProgram() + \".sf2\";\n\\t\\t\\tInputStream input = TGResourceManager.getInstance(this.context).getResourceAsStream(name);\n\
         \\t\\t\\tif (input == null) return null;\n\\t\\t\\ttry { return MidiSystem.getSoundbank(input);
@@ -385,12 +383,10 @@ jobs:
         \\t\\t\\tif (bank != null) instrument = bank.getInstrument(this.toModelPatch(selected));\n\
         \\t\\t\\tif (instrument == null && !(new File(this.resource)).isFile()) {\n\
         \\t\\t\\t\\tselected = this.toDefaultPatch(patch);\n\\t\\t\\t\\tif (selected.getBank()
-        != patch.getBank() || selected.getProgram() != patch.getProgram()) {\n\\t\\
-        t\\t\\t\\tbank = this.loadSoundbankResource(selected);\n\\t\\t\\t\\t\\tif
+        != patch.getBank() || selected.getProgram() != patch.getProgram()) {\n\\t\\t\\t\\t\\tbank = this.loadSoundbankResource(selected);\n\\t\\t\\t\\t\\tif
         (bank != null) instrument = bank.getInstrument(this.toModelPatch(selected));\n\
         \\t\\t\\t\\t}\n\\t\\t\\t}\n\\t\\t\\tif (instrument != null) this.setInstrumentPatch(instrument,
-        patch);\n\\t\\t} catch (Throwable error) { error.printStackTrace(); }\n\\\
-        t\\treturn instrument;\n\\t}\n'''\n    s = s[:start] + replacement + s[end:]\n\
+        patch);\n\\t\\t} catch (Throwable error) { error.printStackTrace(); }\n\\\t\\treturn instrument;\n\\t}\n'''\n    s = s[:start] + replacement + s[end:]\n\
         \    p.write_text(s, encoding=\"utf-8\")\nPYSF2\n\n# Route the per-track export
         through Android's folder picker (SAF).\npython3 - <<'PYSAF'\nfrom pathlib
         import Path\nroot = Path(\"../../TuxGuitar-android/src/app/tuxguitar/android/storage/saf\"\
