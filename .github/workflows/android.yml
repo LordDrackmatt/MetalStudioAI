@@ -140,8 +140,7 @@ jobs:
         ? \\\"ic_pause_circle_outline_white_24dp\\\" : \\\"ic_play_circle_outline_white_24dp\\\
         \";\\n\\t\\t\\tint playIconId = getActivity().getResources().getIdentifier(playIcon,
         \\\"drawable\\\", getActivity().getPackageName());\\n\\t\\t\\tif (playIconId
-        != 0) this.metalStudioPlayButton.setImageResource(playIconId);\\n\\t\\t}\\
-        n\\t\\tif (this.tempoDisplayItem == null) return;\", 1)\n\nmethods = r'''\n\
+        != 0) this.metalStudioPlayButton.setImageResource(playIconId);\\n\\t\\t}\\n\\t\\tif (this.tempoDisplayItem == null) return;\", 1)\n\nmethods = r'''\n\
         private int metalDp(float value) {\n    return (int)(value * getActivity().getResources().getDisplayMetrics().density
         + 0.5f);\n}\n\nprivate GradientDrawable metalBackground(int fill, int stroke)
         {\n    GradientDrawable shape = new GradientDrawable();\n    shape.setColor(fill);\n\
