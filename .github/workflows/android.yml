@@ -189,7 +189,19 @@ jobs:
         tag = body.group(0)
         tag = re.sub(r'android:layout_below="[^"]+"', '', tag)
         tag = tag[:-1] + ' android:layout_below="@id/main_command_bar">'
-        xml = xml[:body.start()] + tag + xml[body.end():]         + tag + xml[body.end():]
+        # Sustituir SOLO la etiqueta de apertura original. No volver a concatenar
+        # el resto del documento: eso duplicaba todo el contenido XML y creaba
+        # un segundo elemento raíz, provocando el fallo de parseDebugLocalResources.
+        xml = xml[:body.start()] + tag + xml[body.end():]
+        import xml.etree.ElementTree as ET
+        try:
+            ET.fromstring(xml)
+        except ET.ParseError as error:
+            raise SystemExit(f"ERROR: view_main.xml quedó mal formado tras aplicar la interfaz: {error}")
+        if xml.count('android:id="@+id/main_body"') != 1:
+            raise SystemExit("ERROR: view_main.xml debe contener exactamente un main_body")
+        if xml.count('android:id="@+id/main_access_bar"') != 1 or xml.count('android:id="@+id/main_command_bar"') != 1:
+            raise SystemExit("ERROR: las barras de MetalStudio no se han insertado correctamente")
         layout.write_text(xml, encoding="utf-8")
 
         java = root / "src/app/tuxguitar/android/menu/controller/impl/fragment/TGMainMenu.java"
