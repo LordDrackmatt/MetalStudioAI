@@ -710,7 +710,8 @@ jobs:
       run: "set -e\nAPK_DIR=\"tuxguitar-source/android/build-scripts/tuxguitar-android/apk/build/outputs/apk/debug\"\nAPK=$(find\
         \ \"$APK_DIR\" -maxdepth 1 -type f -name \"tuxguitar-android-2.1.1-debug.apk\" | head -n 1)\nif [ -z \"$APK\" ]; then\n\
         \  echo \"ERROR: no se encuentra el APK\"\n  find \"$APK_DIR\" -type f\n  exit 1\nfi\ncp \"$APK\" MetalStudio.apk\n"
-    - name: Upload MetalStudio      uses: actions/upload-artifact@v4
+    - name: Upload MetalStudio      
+      uses: actions/upload-artifact@v4
       with:
         name: MetalStudio
         path: MetalStudio.apk
