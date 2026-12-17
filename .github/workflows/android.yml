@@ -1526,10 +1526,10 @@ jobs:
         print("SoundFont e instrumento: persistencia por pista preparada correctamente.")
         PYCODE
 
-    - name: Build MetalStudio APK
-      working-directory: 
-        tuxguitar-source/android/build-scripts/tuxguitar-android
+            - name: Build MetalStudio APK
+      working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
       run: |-
+        gradle --no-daemon :apk:assembleDebug
         gradle --no-daemon :apk:assembleDebug
     - name: Prepare MetalStudio.apk
       run: |
