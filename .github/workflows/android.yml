@@ -1525,8 +1525,8 @@ jobs:
         source.write_text(data, encoding="utf-8")
         print("SoundFont e instrumento: persistencia por pista preparada correctamente.")
         PYCODE
-
-         - name: Build MetalStudio APK
+        
+    - name: Build MetalStudio APK
       working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
       run: |
         gradle --no-daemon :apk:assembleDebug
@@ -1543,23 +1543,6 @@ jobs:
         fi
         cp "$APK" MetalStudio.apk
 
-    - name: Upload MetalStudio
-      uses: actions/upload-artifact@v4
-      with:
-        name: MetalStudio
-        path: MetalStudio.apk
-        if-no-files-found: error
-    - name: Prepare MetalStudio.apk
-      run: |
-        set -e
-        APK_DIR="tuxguitar-source/android/build-scripts/tuxguitar-android/apk/build/outputs/apk/debug"
-        APK=$(find "$APK_DIR" -maxdepth 1 -type f -name "tuxguitar-android-2.1.1-debug.apk" | head -n 1)
-        if [ -z "$APK" ]; then
-          echo "ERROR: no se encuentra el APK"
-          find "$APK_DIR" -type f
-          exit 1
-        fi
-        cp "$APK" MetalStudio.apk
     - name: Upload MetalStudio
       uses: actions/upload-artifact@v4
       with:
