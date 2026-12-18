@@ -598,17 +598,17 @@ jobs:
         set -euo pipefail
         python3 - <<'PYCODE'
         from pathlib import Path
-
+        
         source = Path(
             "tuxguitar-source/android/TuxGuitar-android/src/"
             "app/tuxguitar/android/soundfont/MetalSoundFontLibrary.java"
         )
-
+        
         if not source.is_file():
             raise SystemExit("ERROR: no se encuentra MetalSoundFontLibrary.java")
-
+        
         data = source.read_text(encoding="utf-8")
-
+        
         def replace_once(old, new, description):
             global data
             count = data.count(old)
@@ -618,121 +618,120 @@ jobs:
                     "; coincidencias encontradas: " + str(count)
                 )
             data = data.replace(old, new, 1)
-
+        
         # La clave estable no depende del identificador del canal.
         old_key = '''        String raw = song.getName() + "|" + song.getArtist() + "|" + song.getAlbum() + "|" + song.getAuthor() + "|" + track.getNumber() + "|" + track.getName() + "|" + track.getChannelId();
-        return "assignment." + Integer.toHexString(raw.hashCode());
+                return "assignment." + Integer.toHexString(raw.hashCode());
             }'''
-
+        
         new_key = '''        String raw = song.getName() + "|" + song.getArtist() + "|" + song.getAlbum() + "|" + song.getAuthor() + "|" + track.getNumber() + "|" + track.getName();
-        return "assignment." + Integer.toHexString(raw.hashCode());
+                return "assignment." + Integer.toHexString(raw.hashCode());
             }
-
+        
             private static String legacyProjectKey(TGTrack track) {
-        if (track == null || track.getSong() == null) return null;
-        app.tuxguitar.song.models.TGSong song = track.getSong();
-        String raw = song.getName() + "|" + song.getArtist() + "|" + song.getAlbum() + "|" + song.getAuthor() + "|" + track.getNumber() + "|" + track.getName() + "|" + track.getChannelId();
-        return "assignment." + Integer.toHexString(raw.hashCode());
+                if (track == null || track.getSong() == null) return null;
+                app.tuxguitar.song.models.TGSong song = track.getSong();
+                String raw = song.getName() + "|" + song.getArtist() + "|" + song.getAlbum() + "|" + song.getAuthor() + "|" + track.getNumber() + "|" + track.getName() + "|" + track.getChannelId();
+                return "assignment." + Integer.toHexString(raw.hashCode());
             }'''
-
+        
         replace_once(old_key, new_key, "la clave de proyecto")
-
+        
         # Recupera tanto el SoundFont como el banco y el programa.
         old_restore = '''    public static void restore(TGActivity activity, TGTrack track) {
-        TGChannel ch = channel(track); if (ch == null || assigned(ch) != null) return;
-        String key = projectKey(track); if (key == null) return;
-        String path = activity.getSharedPreferences(PREFS, 0).getString(key, null);
-        if (path != null && new File(path).isFile()) assign(ch, path);
+                TGChannel ch = channel(track); if (ch == null || assigned(ch) != null) return;
+                String key = projectKey(track); if (key == null) return;
+                String path = activity.getSharedPreferences(PREFS, 0).getString(key, null);
+                if (path != null && new File(path).isFile()) assign(ch, path);
             }'''
-
+        
         new_restore = '''    public static void restore(TGActivity activity, TGTrack track) {
-        TGChannel ch = channel(track);
-        if (ch == null) return;
-
-        String key = projectKey(track);
-        if (key == null) return;
-
-        android.content.SharedPreferences prefs =
-            activity.getSharedPreferences(PREFS, 0);
-
-        String path = prefs.getString(key, null);
-
-        // Compatibilidad con asignaciones guardadas por versiones anteriores.
-        if (path == null) {
-            String legacy = legacyProjectKey(track);
-            if (legacy != null) path = prefs.getString(legacy, null);
-        }
-
-        if (assigned(ch) == null && path != null && new File(path).isFile()) {
-            assign(ch, path);
-        }
-
-        int bank = prefs.getInt(key + ".bank", ch.getBank());
-        int program = prefs.getInt(key + ".program", ch.getProgram());
-
-        ch.setBank((short) bank);
-        ch.setProgram((short) program);
+                TGChannel ch = channel(track);
+                if (ch == null) return;
+        
+                String key = projectKey(track);
+                if (key == null) return;
+        
+                android.content.SharedPreferences prefs =
+                    activity.getSharedPreferences(PREFS, 0);
+        
+                String path = prefs.getString(key, null);
+        
+                // Compatibilidad con asignaciones guardadas por versiones anteriores.
+                if (path == null) {
+                    String legacy = legacyProjectKey(track);
+                    if (legacy != null) path = prefs.getString(legacy, null);
+                }
+        
+                if (assigned(ch) == null && path != null && new File(path).isFile()) {
+                    assign(ch, path);
+                }
+        
+                int bank = prefs.getInt(key + ".bank", ch.getBank());
+                int program = prefs.getInt(key + ".program", ch.getProgram());
+        
+                ch.setBank((short) bank);
+                ch.setProgram((short) program);
             }'''
-
+        
         replace_once(old_restore, new_restore, "la restauración de la pista")
-
+        
         # Guarda también el banco y el programa MIDI seleccionados.
         old_save = '''    private static void saveAssignment(TGActivity activity, TGTrack track, String path) {
-        String key = projectKey(track); if (key == null) return;
-        android.content.SharedPreferences.Editor editor = activity.getSharedPreferences(PREFS, 0).edit();
-        if (path == null) editor.remove(key); else editor.putString(key, path);
-        editor.apply();
+                String key = projectKey(track); if (key == null) return;
+                android.content.SharedPreferences.Editor editor = activity.getSharedPreferences(PREFS, 0).edit();
+                if (path == null) editor.remove(key); else editor.putString(key, path);
+                editor.apply();
             }'''
-
+        
         new_save = '''    private static void saveAssignment(TGActivity activity, TGTrack track, String path) {
-        String key = projectKey(track);
-        if (key == null) return;
-
-        TGChannel ch = channel(track);
-
-        android.content.SharedPreferences.Editor editor =
-            activity.getSharedPreferences(PREFS, 0).edit();
-
-        if (path == null) editor.remove(key);
-        else editor.putString(key, path);
-
-        if (ch != null) {
-            editor.putInt(key + ".bank", ch.getBank());
-            editor.putInt(key + ".program", ch.getProgram());
-        }
-
-        editor.apply();
+                String key = projectKey(track);
+                if (key == null) return;
+        
+                TGChannel ch = channel(track);
+        
+                android.content.SharedPreferences.Editor editor =
+                    activity.getSharedPreferences(PREFS, 0).edit();
+        
+                if (path == null) editor.remove(key);
+                else editor.putString(key, path);
+        
+                if (ch != null) {
+                    editor.putInt(key + ".bank", ch.getBank());
+                    editor.putInt(key + ".program", ch.getProgram());
+                }
+        
+                editor.apply();
             }'''
-
+        
         replace_once(old_save, new_save, "el guardado de la asignación")
-
+        
         # Persiste el preset al cambiar el selector Instrumento.
         old_select = '''            Preset preset = presets.get(position); target.setBank((short)preset.bank); target.setProgram((short)preset.program);
-        } catch (Throwable error)'''
-
+                } catch (Throwable error)'''
+        
         new_select = '''            Preset preset = presets.get(position);
-            target.setBank((short)preset.bank);
-            target.setProgram((short)preset.program);
-            saveAssignment(activity, track, path);
-        } catch (Throwable error)'''
-
+                    target.setBank((short)preset.bank);
+                    target.setProgram((short)preset.program);
+                    saveAssignment(activity, track, path);
+                } catch (Throwable error)'''
+        
         replace_once(old_select, new_select, "la selección del instrumento")
-
+        
         # Persiste también el preset cuando se elige desde el importador.
         old_picker = '''                target.setBank((short)preset.bank); target.setProgram((short)preset.program);
-                if (onChanged != null) onChanged.run();'''
-
+                        if (onChanged != null) onChanged.run();'''
+        
         new_picker = '''                target.setBank((short)preset.bank);
-                target.setProgram((short)preset.program);
-                if (track != null) saveAssignment(activity, track, file.getAbsolutePath());
-                if (onChanged != null) onChanged.run();'''
-
+                        target.setProgram((short)preset.program);
+                        if (track != null) saveAssignment(activity, track, file.getAbsolutePath());
+                        if (onChanged != null) onChanged.run();'''
+        
         replace_once(old_picker, new_picker, "la selección del preset importado")
-
+        
         source.write_text(data, encoding="utf-8")
         print("SoundFont e instrumento: persistencia por pista preparada correctamente.")
         PYCODE
-        
     - name: Build MetalStudio APK
       working-directory: tuxguitar-source/android/build-scripts/tuxguitar-android
       run: |
